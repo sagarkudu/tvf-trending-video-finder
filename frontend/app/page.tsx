@@ -10,6 +10,7 @@ import { CategoryFilter } from '@/components/CategoryFilter'
 import { InsightCard } from '@/components/InsightCard'
 import { LoadingSpinner } from '@/components/LoadingSpinner'
 import { VideoGallery } from '@/components/VideoGallery'
+import { MOCK_VIDEOS, MOCK_INSIGHTS, MOCK_CATEGORIES, MockVideo, MockInsight } from '@/lib/mock-data'
 
 interface Video {
   id: number
@@ -44,52 +45,26 @@ interface TrendingResponse {
   video: Video | null
 }
 
+// Phase 1: Use mock data as default for SSR rendering
+// In later phases, this will be replaced by real API data
+const initialVideos = MOCK_VIDEOS as Video[]
+const initialInsights = MOCK_INSIGHTS as AIInsight[]
+const initialCategories = MOCK_CATEGORIES
+
 export default function HomePage() {
-  const [videos, setVideos] = useState<Video[]>([])
-  const [insights, setInsights] = useState<AIInsight[]>([])
-  const [categories, setCategories] = useState<string[]>([])
+  const [videos, setVideos] = useState<Video[]>(initialVideos)
+  const [insights, setInsights] = useState<AIInsight[]>(initialInsights)
+  const [categories, setCategories] = useState<string[]>(initialCategories)
   const [selectedCategory, setSelectedCategory] = useState<string>('all')
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(false)
   const [currentIndex, setCurrentIndex] = useState(0)
 
+  // In Phase 1, we display mock data immediately for SSR
+  // Later phases will replace this with real API calls
   useEffect(() => {
-    fetchData()
+    // Could add real API integration here in future phases
+    setLoading(false)
   }, [selectedCategory])
-
-  const fetchData = async () => {
-    setLoading(true)
-    try {
-      const [trendingRes, insightsRes, categoriesRes] = await Promise.allSettled([
-        fetch('/api/v1/trending'),
-        fetch('/api/v1/insights'),
-        fetch('/api/v1/categories'),
-      ])
-
-      if (trendingRes.status === 'fulfilled' && trendingRes.value.ok) {
-        const data = await trendingRes.value.json()
-        const videoData = data.map((item: TrendingResponse) => ({
-          ...item.video,
-          trending_rank: item.position,
-          viral_score: item.score,
-        }))
-        setVideos(videoData)
-      }
-
-      if (insightsRes.status === 'fulfilled' && insightsRes.value.ok) {
-        const data = await insightsRes.value.json()
-        setInsights(data)
-      }
-
-      if (categoriesRes.status === 'fulfilled' && categoriesRes.value.ok) {
-        const data = await categoriesRes.value.json()
-        setCategories(data)
-      }
-    } catch (error) {
-      console.error('Error fetching data:', error)
-    } finally {
-      setLoading(false)
-    }
-  }
 
   const filteredVideos = selectedCategory === 'all'
     ? videos
