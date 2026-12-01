@@ -4,6 +4,8 @@
 FROM node:20-alpine AS builder
 
 WORKDIR /app
+ARG NEXT_PUBLIC_API_URL=http://localhost:8000
+ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
 
 # Install dependencies
 COPY package.json package-lock.json ./
@@ -14,6 +16,7 @@ COPY next.config.js ./
 COPY tailwind.config.js ./
 COPY postcss.config.js ./
 COPY tsconfig.json ./
+COPY next-env.d.ts ./
 COPY app/ ./app/
 COPY components/ ./components/
 COPY lib/ ./lib/

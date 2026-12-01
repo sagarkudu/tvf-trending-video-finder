@@ -1,6 +1,16 @@
-"use client"
-import { FormEvent, useMemo, useState } from 'react'
-import { Search } from 'lucide-react'
-import { MOCK_VIDEOS } from '@/lib/mock-data'
-import { VideoGallery } from '@/components/VideoGallery'
-export default function SearchPage(){const [query,setQuery]=useState('');const [submitted,setSubmitted]=useState('');const results=useMemo(()=>{const q=submitted.trim().toLowerCase();return q?MOCK_VIDEOS.filter(v=>[v.title,v.description,v.creator_name,v.source_platform,v.category].some(s=>s?.toLowerCase().includes(q))):[]},[submitted]);function submit(e:FormEvent){e.preventDefault();setSubmitted(query)}return <><div className="section-heading" style={{marginTop:0}}><div><div className="section-kicker">Find your next watch</div><h1 className="page-title">Search videos</h1><p className="page-description">Search titles, descriptions, creators, platforms and categories.</p></div></div><form className="search-form" onSubmit={submit}><input className="search-input" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Try technology, science, creator name..." aria-label="Search videos"/><button className="primary-button" type="submit"><Search size={16} style={{display:'inline',marginRight:7}}/>Search</button></form>{submitted&&<><div className="section-heading" style={{marginTop:24}}><div><h2>{results.length} result{results.length===1?'':'s'} for “{submitted}”</h2></div></div><VideoGallery videos={results as any}/></>}</>}
+"use client";
+import { FormEvent, useState } from "react";
+import { Search, X } from "lucide-react";
+import Link from "next/link";
+import { VideoGallery } from "@/components/VideoGallery";
+import { api, Video } from "@/lib/api";
+
+export default function SearchPage(){
+ const [query,setQuery]=useState(""); const [results,setResults]=useState<Video[]>([]); const [loading,setLoading]=useState(false); const [error,setError]=useState(""); const [searched,setSearched]=useState(false);
+ const submit=async(e?:FormEvent)=>{e?.preventDefault();if(query.trim().length<2)return;setLoading(true);setError("");setSearched(true);try{const response=await api.search(query.trim(),50);setResults(response.videos||[]);}catch(err){setError(err instanceof Error?err.message:"Live search failed");setResults([]);}finally{setLoading(false);}};
+ const clear=()=>{setQuery("");setResults([]);setError("");setSearched(false)};
+ return <><div className="page-header"><div><div className="section-kicker">Live provider search</div><h1 className="page-title">Search Videos</h1><p className="page-description">Search connected discovery providers. No local mock dataset is used.</p></div></div>
+ <form onSubmit={submit} className="search-form"><div className="search-input-wrapper"><Search className="search-icon" size={20}/><input type="search" className="search-input" placeholder="Search videos, creators, topics…" value={query} onChange={e=>setQuery(e.target.value)} aria-label="Search videos"/>{query&&<button type="button" className="search-clear" onClick={clear} aria-label="Clear search"><X size={18}/></button>}</div><button type="submit" className="primary-button" disabled={loading||query.trim().length<2}>{loading?"Searching…":"Search live sources"}</button></form>
+ {error&&<div className="empty-state" role="alert">{error}</div>}{loading&&<div className="empty-state">Searching connected providers…</div>}{searched&&!loading&&!error&&<><div className="section-heading"><div><div className="section-kicker">Live results</div><h2>{results.length} video{results.length===1?"":"s"} returned for “{query}”</h2></div></div>{results.length?<VideoGallery videos={results} autoPlay={false} showNavigation showIndicators pauseOnHover cardsToShow={{desktop:4,tablet:2,mobile:1}}/>:<div className="empty-state">No live video results found. Try another query or verify provider access. <Link href="/trending">Browse trending</Link></div>}</>}
+ </>;
+}

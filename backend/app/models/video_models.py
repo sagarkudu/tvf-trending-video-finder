@@ -2,6 +2,7 @@
 from datetime import datetime
 from enum import Enum
 from sqlalchemy import Column, Integer, String, Text, DateTime, Float, Boolean, JSON, ForeignKey
+from sqlalchemy.orm import relationship
 
 from app.db.base import Base
 
@@ -51,6 +52,19 @@ class Video(Base):
     verified_view_count = Column(Integer, nullable=True)
     verified_like_count = Column(Integer, nullable=True)
     verified_comment_count = Column(Integer, nullable=True)
+    sources = relationship("VideoSource", back_populates="video", cascade="all, delete-orphan")
+
+class VideoSource(Base):
+    """Provider/source provenance for a discovered video."""
+    __tablename__ = "video_sources"
+    id = Column(Integer, primary_key=True, index=True)
+    video_id = Column(Integer, ForeignKey("videos.id", ondelete="CASCADE"), nullable=False, index=True)
+    provider_name = Column(String(100), nullable=False, index=True)
+    source_url = Column(String(2000), nullable=False)
+    source_metadata = Column(JSON, nullable=True)
+    is_primary = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    video = relationship("Video", back_populates="sources")
 
 class VideoMetrics(Base):
     __tablename__ = "video_metrics"

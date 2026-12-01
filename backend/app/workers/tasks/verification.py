@@ -1,6 +1,7 @@
 """Background tasks for video verification."""
 
 import logging
+from datetime import datetime
 from celery import shared_task
 from app.workers.celery_app import celery_app
 
@@ -26,7 +27,8 @@ def verify_pending_videos(self, limit: int = 20):
     from app.db.base import get_db
     from app.models.video_models import Video, VideoVerification, VideoStatus
 
-    db = next(get_db())
+    db_generator = get_db()
+    db = next(db_generator)
 
     try:
         # Get pending videos
@@ -75,6 +77,10 @@ def verify_pending_videos(self, limit: int = 20):
 
     finally:
         db.close()
+        try:
+            next(db_generator)
+        except StopIteration:
+            pass
 
 
 def _verify_single_video(video) -> str:
@@ -83,7 +89,8 @@ def _verify_single_video(video) -> str:
     from app.models.video_models import Video, VideoVerification, VideoStatus
     import httpx
 
-    db = next(get_db())
+    db_generator = get_db()
+    db = next(db_generator)
 
     try:
         # Create verification record
@@ -123,22 +130,41 @@ def _verify_single_video(video) -> str:
             except Exception as e:
                 issues.append(f"Thumbnail check failed: {str(e)}")
 
-        # 3. Basic metadata consistency
-        if video.title and video.original_url:
+        # 3. Metadata must be backed by a recorded provider source.
+        if video.title and video.original_url and getattr(video, "sources", None):
             checks["metadata_consistent"] = True
         else:
             issues.append("Missing title or URL")
 
-        # 4. Video content check (simplified - in production would use browser automation)
-        checks["has_video_content"] = checks["url_resolves"]
+        # 4. Confirm provider-specific video evidence; a webpage response alone is insufficient.
+        if checks["url_resolves"]:
+            from urllib.parse import urlparse, parse_qs
+            parsed = urlparse(video.original_url)
+            host, path = parsed.netloc.lower(), parsed.path.lower()
+            youtube_url = (host.endswith("youtube.com") and path == "/watch" and bool(parse_qs(parsed.query).get("v"))) or host.endswith("youtu.be")
+            instagram_url = host.endswith("instagram.com") and ("/reel/" in path or "/p/" in path)
+            facebook_url = (host.endswith("facebook.com") and ("/watch" in path or "/videos/" in path or "/reel/" in path)) or host.endswith("fb.watch")
+            tiktok_url = host.endswith("tiktok.com") and "/video/" in path
+            reddit_url = host.endswith("reddit.com") and "/comments/" in path
+            for source in getattr(video, "sources", []) or []:
+                meta = source.source_metadata or {}
+                provider = (source.provider_name or "").lower()
+                if ((provider == "youtube" and meta.get("video_id"))
+                    or (provider == "instagram" and meta.get("media_type") in {"VIDEO", "REELS"})
+                    or (provider == "facebook" and "video" in str(meta.get("attachment_type", "")).lower())
+                    or (provider == "reddit" and meta.get("is_native_reddit_video"))):
+                    checks["has_video_content"] = True
+                    break
+            if (video.source_platform == "youtube" and youtube_url) or (video.source_platform == "instagram" and instagram_url) or (video.source_platform == "facebook" and facebook_url) or (video.source_platform == "tiktok" and tiktok_url) or (video.source_platform == "reddit" and reddit_url) or path.endswith((".mp4", ".m3u8", ".webm", ".mov")):
+                checks["has_video_content"] = True
 
         # Determine status
         passed_checks = sum(1 for v in checks.values() if v)
 
-        if passed_checks >= 3:
+        if checks["has_video_content"] and checks["url_resolves"] and checks["metadata_consistent"] and passed_checks >= 3:
             status = VideoStatus.VERIFIED
             confidence = 0.9
-        elif passed_checks >= 2:
+        elif checks["url_resolves"] and checks["metadata_consistent"] and passed_checks >= 2:
             status = VideoStatus.PARTIALLY_VERIFIED
             confidence = 0.6
         else:
@@ -172,6 +198,10 @@ def _verify_single_video(video) -> str:
 
     finally:
         db.close()
+        try:
+            next(db_generator)
+        except StopIteration:
+            pass
 
 
 @celery_app.task(
@@ -183,7 +213,8 @@ def reverify_video(self, video_id: int):
     from app.db.base import get_db
     from app.models.video_models import Video, VideoStatus
 
-    db = next(get_db())
+    db_generator = get_db()
+    db = next(db_generator)
 
     try:
         video = db.query(Video).filter(Video.id == video_id).first()
@@ -194,6 +225,7 @@ def reverify_video(self, video_id: int):
         db.commit()
 
         result = _verify_single_video(video)
+        db.commit()
         return {"video_id": video_id, "status": result}
 
     except Exception as e:
@@ -201,3 +233,7 @@ def reverify_video(self, video_id: int):
         raise self.retry(exc=e)
     finally:
         db.close()
+        try:
+            next(db_generator)
+        except StopIteration:
+            pass

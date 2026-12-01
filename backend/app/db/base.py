@@ -17,12 +17,12 @@ def get_engine():
     """Get or create database engine."""
     global engine
     if engine is None:
-        engine = create_engine(
-            settings.DATABASE_URL,
-            pool_pre_ping=True,
-            pool_size=10,
-            max_overflow=20,
-        )
+        engine_kwargs = {"pool_pre_ping": True}
+        if not settings.DATABASE_URL.startswith("sqlite"):
+            engine_kwargs.update({"pool_size": 10, "max_overflow": 20})
+        else:
+            engine_kwargs.update({"connect_args": {"check_same_thread": False}})
+        engine = create_engine(settings.DATABASE_URL, **engine_kwargs)
     return engine
 
 def get_session_local():
@@ -45,6 +45,6 @@ def get_db() -> Generator:
 def init_db():
     """Initialize database - create tables if they don't exist."""
     logger.info("Initializing database tables...")
-    from app.models import video_models
+    from app.models import video_models, source_provider_models
     Base.metadata.create_all(bind=get_engine())
     logger.info("Database tables created successfully")

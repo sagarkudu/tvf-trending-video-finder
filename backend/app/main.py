@@ -7,6 +7,8 @@ from fastapi.responses import JSONResponse
 from datetime import datetime
 
 from app.core.config import settings
+from app.discovery.providers import register_all_providers
+from app.discovery.providers.registry import get_registry
 
 # Import routers
 from app.api.v1.endpoints import (
@@ -17,17 +19,47 @@ from app.api.v1.endpoints import (
     insights,
     discovery,
     sources,
+    workflow,
 )
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan manager."""
     print(f"🚀 Starting {settings.APP_NAME} v{settings.APP_VERSION}")
-    print("✅ Database initialized")
-    print("✅ Cache connected")
+    try:
+        from app.db.base import init_db
+        init_db()
+        print("✅ Database initialized")
+    except Exception as exc:
+        print(f"⚠️ Database initialization failed: {exc}")
+
+    # Initialize cache
+    try:
+        from app.services.cache import init_cache
+        await init_cache()
+        from app.services.cache import get_cache_service
+        print("✅ Cache connected" if get_cache_service().is_available else "⚠️ Cache unavailable; running without cache")
+    except Exception as e:
+        print(f"⚠️ Cache connection failed: {e}")
+
+    # Register discovery providers
+    try:
+        registry = get_registry()
+        register_all_providers(registry, config=getattr(settings, 'PROVIDER_CONFIG', None))
+        provider_names = list(registry.get_all_providers().keys())
+        print(f"✅ Discovery providers registered: {provider_names}")
+    except Exception as e:
+        print(f"⚠️ Provider registration failed: {e}")
+
     yield
+
     print("🛑 Shutting down...")
-    print("✅ Cache disconnected")
+    try:
+        from app.services.cache import close_cache
+        await close_cache()
+        print("✅ Cache disconnected")
+    except Exception:
+        pass
 
 app = FastAPI(
     title=settings.APP_NAME,
@@ -35,6 +67,7 @@ app = FastAPI(
     description="AI-powered multi-source viral video discovery platform",
     docs_url="/docs" if settings.DEBUG else None,
     redoc_url="/redoc" if settings.DEBUG else None,
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -53,16 +86,9 @@ async def root():
         "version": settings.APP_VERSION,
         "description": "AI-powered multi-source viral video discovery platform",
         "api_version": "v1",
-        "docs_url": "/docs",
+        "docs_url": "/docs" if settings.DEBUG else None,
     }
 
-@app.get("/health")
-async def health_check():
-    return {
-        "status": "healthy",
-        "service": settings.APP_NAME,
-        "timestamp": datetime.utcnow().isoformat(),
-    }
 
 # Include routers
 app.include_router(health.router, prefix=settings.API_V1_STR, tags=["health"])
@@ -72,6 +98,7 @@ app.include_router(categories.router, prefix=settings.API_V1_STR, tags=["categor
 app.include_router(insights.router, prefix=settings.API_V1_STR, tags=["insights"])
 app.include_router(discovery.router, prefix=settings.API_V1_STR, tags=["discovery"])
 app.include_router(sources.router, prefix=settings.API_V1_STR, tags=["sources"])
+app.include_router(workflow.router, prefix=settings.API_V1_STR, tags=["workflow"])
 
 if __name__ == "__main__":
     import uvicorn

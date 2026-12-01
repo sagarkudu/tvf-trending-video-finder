@@ -27,7 +27,8 @@ def generate_daily_insights(self):
     from app.db.base import get_db
     from app.models.video_models import Video, TrendingRanking, ViralScore, AIInsight, VideoStatus
 
-    db = next(get_db())
+    db_generator = get_db()
+    db = next(db_generator)
 
     try:
         # Get today's top 10
@@ -81,15 +82,26 @@ def generate_daily_insights(self):
         # Generate topic insights
         insights["trending_topics"] = _extract_trending_topics(videos)
 
-        # Generate key insights (simplified - in production would use LLM)
+        # Generate evidence-based insights using the shared AI Intelligence Agent.
         insights["key_insights"] = _generate_key_insights(videos, rankings)
+        insight_confidence = 0.5
+        try:
+            import asyncio
+            from app.agents.insights_agent import AIIntelligenceAgent
+            agent_result = asyncio.run(AIIntelligenceAgent().execute(videos=videos))
+            if agent_result.success and agent_result.data:
+                insights["key_insights"] = agent_result.data.get("insights", insights["key_insights"])
+                insights["insight_generation_method"] = agent_result.data.get("generation_method", "rule_based")
+                insight_confidence = agent_result.confidence
+        except Exception as agent_error:
+            logger.warning("AI Intelligence Agent unavailable; retained rule-based insights: %s", agent_error)
 
         # Store insights
         insight_record = AIInsight(
             insight_type="daily_trending",
             title=f"Daily Viral Video Trends - {datetime.utcnow().strftime('%Y-%m-%d')}",
             content=str(insights),
-            confidence=0.9,
+            confidence=insight_confidence,
             related_videos=video_ids,
         )
         db.add(insight_record)
@@ -98,7 +110,8 @@ def generate_daily_insights(self):
         # Store in cache
         from app.services.cache import get_cache_service
         cache = get_cache_service()
-        await cache.set_ai_insights(insights)
+        import asyncio
+        asyncio.run(cache.set_ai_insights(insights))
 
         logger.info(f"Generated daily insights: {len(insights['top_videos'])} videos analyzed")
 
@@ -111,6 +124,10 @@ def generate_daily_insights(self):
         raise self.retry(exc=e)
     finally:
         db.close()
+        try:
+            next(db_generator)
+        except StopIteration:
+            pass
 
 
 @celery_app.task(
@@ -122,7 +139,8 @@ def generate_category_insights(self, category: str):
     from app.db.base import get_db
     from app.models.video_models import Video, AIInsight
 
-    db = next(get_db())
+    db_generator = get_db()
+    db = next(db_generator)
 
     try:
         # Get top videos in category
@@ -147,7 +165,7 @@ def generate_category_insights(self, category: str):
             insight_type="category_trending",
             title=f"Trending in {category.title()}",
             content=str(summary),
-            confidence=0.85,
+            confidence=0.55,
         )
         db.add(insight)
         db.commit()
@@ -159,6 +177,10 @@ def generate_category_insights(self, category: str):
         raise
     finally:
         db.close()
+        try:
+            next(db_generator)
+        except StopIteration:
+            pass
 
 
 def _extract_trending_topics(videos) -> List[str]:

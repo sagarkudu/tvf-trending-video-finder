@@ -37,13 +37,17 @@ celery_app.conf.update(
             "task": "app.workers.tasks.verification.verify_pending_videos",
             "schedule": 120.0,  # Every 2 minutes
         },
+        "collect-fresh-video-metrics": {
+            "task": "app.workers.tasks.scoring.collect_metrics",
+            "schedule": 1800.0,  # Every 30 minutes; provider API support varies
+        },
         "update-viral-scores": {
             "task": "app.workers.tasks.scoring.update_all_viral_scores",
             "schedule": 600.0,  # Every 10 minutes
         },
         "generate-daily-insights": {
             "task": "app.workers.tasks.insights.generate_daily_insights",
-            "schedule": 3600.0,  # Every hour
+            "schedule": 86400.0,  # Once per day
         },
     },
 )

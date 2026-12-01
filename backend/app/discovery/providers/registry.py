@@ -62,7 +62,7 @@ class ProviderRegistry:
         """Get all currently active providers."""
         return [
             p for p in self._providers.values()
-            if p.is_active and p.error_count < 5
+            if p.is_active
         ]
 
     def get_enabled_providers(self) -> List[VideoProvider]:

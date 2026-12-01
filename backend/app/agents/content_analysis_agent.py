@@ -25,6 +25,7 @@ class ContentAnalysisAgent(BaseVideoAgent):
     """
 
     def __init__(self, config: Optional[Dict[str, Any]] = None):
+        config = config or {}
         super().__init__(
             name="ContentAnalysis",
             description="Analyzes video content to identify topics, categories, and extract metadata",
@@ -34,10 +35,10 @@ class ContentAnalysisAgent(BaseVideoAgent):
         # Predefined topic keywords
         self.topic_keywords = {
             "technology": ["tech", "software", "app", "AI", "machine learning", "programming", "developer", "gadget"],
-            "gaming": ["game", "gamer", "playstation", "xbox", "nintendo", "stream", "esports"],
-            "entertainment": ["movie", "tv show", "actor", "celebrity", "comedy", "funny"],
+            "gaming": ["game", "gaming", "gamer", "playstation", "xbox", "nintendo", "stream", "esports"],
+            "entertainment": ["movie", "tv show", "actor", "celebrity", "film", "hollywood"],
             "education": ["learn", "tutorial", "course", "how to", "education", "study", "student"],
-            "science": ["science", "research", "experiment", "physics", "biology", "chemistry"],
+            "science": ["science", "research", "experiment", "physics", "biology", "chemistry", "spacex", "rocket", "launch"],
             "travel": ["travel", "tourism", "vacation", "beach", "mountain", "city"],
             "food": ["food", "cooking", "recipe", "restaurant", "chef", "meal", "tasty"],
             "finance": ["money", "finance", "investment", "stocks", "crypto", "business"],

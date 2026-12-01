@@ -1,72 +1,190 @@
-# AI-Powered Multi-Source Viral Video Discovery Platform
+# ViralScope — Live Viral Video Discovery
 
-> Discover what's going viral across the internet, verified by AI.
+ViralScope is a multi-source video discovery application. The dashboard reads from FastAPI endpoints backed by registered discovery providers. **The frontend has no mock-data fallback and the sample seed-data script has been removed.** Empty results mean that providers returned no records, are not configured, or could not be reached; the UI does not substitute demo videos.
 
-## Overview
+## Current implementation
 
-This is an intelligent, platform-independent viral video discovery engine that searches the internet through multiple authorized sources, identifies genuine trending videos, verifies their authenticity and accessibility, evaluates their viral momentum, and displays the **Top 10 verified results** in a beautiful, continuously updating web application.
+- FastAPI backend with live discovery, search, provider status, categories, video persistence and health endpoints.
+- Discovery providers for YouTube Data API v3, Instagram Graph API hashtag discovery, Facebook Page feed video posts, Reddit, RSS, search engine results, media/news sites and Playwright-based web indexing.
+- PostgreSQL persistence with provider provenance (`video_sources`) and historical metric snapshots.
+- Eight-agent workflow orchestrated with LangGraph: discovery, metadata, verification, content analysis, trend detection, ranking, quality assurance and intelligence/insights.
+- Optional OpenAI-backed insight generation. Without `OPENAI_API_KEY`, the insights agent uses deterministic, evidence-grounded rules.
+- Celery worker and Beat schedule for discovery, verification, metric refresh, scoring and daily insights.
+- Next.js dashboard pages use the live API client: Home, Trending, Search, Categories, Insights and Sources.
 
-**Key Principle**: Accuracy and authenticity take priority over displaying exactly 10 results.
+## Important platform limitations
 
-## Quick Start
+The official APIs do **not** provide unrestricted access to every public video on each platform.
+
+| Platform | Implemented access | What it does not provide |
+|---|---|---|
+| YouTube | Data API v3 popular videos and keyword search | Unlimited search; quota applies |
+| Instagram | Graph API hashtag recent-media search for public video/reel media, using an eligible professional account and token | Unrestricted global Reels search or arbitrary personal-account content |
+| Facebook | Authorized Page feed video attachments | Global keyword search across Facebook; unrestricted public videos; Page Reels reading through `/{page-id}/video_reels` |
+| RSS / media / web search | Public RSS feeds and best-effort source discovery | Guaranteed coverage, freshness or uptime; source terms and robots rules still apply |
+
+Facebook Page feed video access is permission-gated. The Page Feed API requires Page access and permissions such as `pages_read_engagement` and `pages_read_user_content`; reading video posts also requires the requester to be an admin of the Page. Meta documents that Page feed does not return Reels and that the Page Video Reels edge is not readable. See [Page Feed](https://developers.facebook.com/docs/graph-api/reference/page/feed/), [Page Post](https://developers.facebook.com/docs/graph-api/reference/pagepost) and [Page Video Reels](https://developers.facebook.com/docs/graph-api/reference/page/video_reels).
+
+Instagram hashtag search is permission- and rate-limit-controlled. Instagram media fields and metrics differ by API login type and ownership. See [Instagram Media API reference](https://developers.facebook.com/docs/instagram-platform/reference/instagram-media/).
+
+YouTube `search.list` has a separate default quota bucket of 100 calls/day; other API methods also consume quota. See [YouTube Data API quota costs](https://developers.google.com/youtube/data/determine_quota_cost).
+
+## Quick start with Docker Compose
+
+1. Install Docker Engine and Docker Compose.
+2. Copy the environment template:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+3. Edit `.env`. Add platform credentials and replace the database password and secret placeholders. Do not commit `.env`.
+4. Set `NEXT_PUBLIC_API_URL` to an API URL reachable by the user's browser. It is embedded into the frontend at build time. For a local deployment use `http://localhost:8000`; for a public deployment use your HTTPS API domain.
+5. Build and start:
+
+   ```bash
+   docker compose up --build -d
+   ```
+
+6. Check service health and logs:
+
+   ```bash
+   docker compose ps
+   docker compose logs -f backend worker scheduler frontend
+   curl http://localhost:8000/api/v1/health
+   ```
+
+7. Open `http://localhost:3000`. Provider status is available at `/sources`.
+
+Redis Commander is disabled by default. Start it only for development/debugging:
 
 ```bash
-# Clone and enter directory
-git clone <repo-url>
-cd viral-video-discovery
-
-# Set up environment
-cp .env.example .env
-# Add your OPENAI_API_KEY
-
-# Start all services
-docker-compose up -d
-
-# The application is now running at:
-# - Frontend: http://localhost:3000
-# - API: http://localhost:8000
-# - API Docs: http://localhost:8000/docs
+docker compose --profile debug up -d redis-commander
 ```
 
-## Architecture Highlights
+The API docs are disabled when `DEBUG=false`. Set `DEBUG=true` only in a protected development environment to enable `/docs`.
 
-- **Backend**: Python FastAPI with PostgreSQL and Redis
-- **Frontend**: Next.js 14 with Tailwind CSS and Framer Motion  
-- **AI Agents**: 8 specialized agents for discovery, verification, and ranking
-- **Scoring**: Multi-factor viral score (0-100) based on growth, engagement, recency
+## Platform credential setup
 
-## Features
+### YouTube
 
-✅ **Multi-Source Discovery** - Find videos across the internet, not just one platform  
-✅ **Authenticity Verified** - Every video is validated before appearing  
-✅ **AI-Powered Intelligence** - Agents understand content and trends  
-✅ **No Fabrication** - Never shows fake URLs, timestamps, or metrics  
-✅ **Real-Time Updates** - Background workers keep results current  
+1. Create a project in Google Cloud Console.
+2. Enable YouTube Data API v3.
+3. Create an API key and restrict it to the YouTube Data API.
+4. Set `YOUTUBE_API_KEY` and optionally `YOUTUBE_REGION_CODE=IN`.
 
-## See the Full Architecture
+The provider uses `videos.list(chart=mostPopular)` for the regional popular-video chart and one `search.list` request for keyword searches. Important: since July 21, 2025, the `mostPopular` chart no longer represents YouTube's former Trending Now list; treat it as a popular-content source, not a replica of YouTube Trending. The default `search.list` quota bucket is 100 calls/day (1 quota unit per call under the current quota calculator). Avoid repeated search requests. See [YouTube API revision history](https://developers.google.com/youtube/data/revision_history) and [quota costs](https://developers.google.com/youtube/data/determine_quota_cost).
 
-See [ARCHITECTURE.md](./ARCHIVECTURE.md) for detailed documentation on:
-- Multi-agent architecture
-- Viral scoring algorithm
-- Data flow pipeline
-- API endpoints
-- Source provider framework
-- Security considerations
+### Instagram
 
-## Development
+1. Create a Meta developer app and add the Instagram Graph API product.
+2. Use an eligible Instagram professional account (Business or Creator).
+3. Configure the Facebook Login for Business / Instagram Graph API flow and obtain a Facebook User access token. This implementation calls `graph.facebook.com`; the Instagram Login product (`graph.instagram.com`) is not the flow used here.
+4. Request the required approved permissions for this flow, including `instagram_basic` and `pages_read_engagement`; ensure the app user has the required Page relationship and any additional access Meta requires for hashtag search.
+5. Set `INSTAGRAM_ACCESS_TOKEN` and the connected professional account's `INSTAGRAM_USER_ID`.
+5. Set `INSTAGRAM_HASHTAGS` to a comma-separated list, e.g. `viral,trending,reels`.
+6. Complete App Review/Advanced Access where Meta requires it.
+
+The provider searches recent media for configured hashtags. It does not scrape Instagram pages and does not use the retired Basic Display API. The code expects a token and account ID to be provisioned by the operator; an OAuth consent/token-refresh UI is not included in this build. Rotate/refresh tokens according to Meta's current token rules.
+
+### Facebook
+
+1. Create a Meta developer app.
+2. Add the relevant Facebook Login / Graph API product and configure Page access.
+3. Obtain a Page access token for each Page the app is allowed to read.
+4. Grant and obtain the required permissions (`pages_read_engagement`, `pages_read_user_content`, and any additional access required by your app mode and Page role).
+5. Set `FACEBOOK_ACCESS_TOKEN` and `FACEBOOK_PAGE_IDS` (comma-separated Page IDs).
+6. If reading Pages you do not own/manage, obtain Page Public Content Access where eligible.
+
+The provider reads video attachments from configured Page feeds. The person requesting the token must have an eligible Page task and the `pages_read_engagement` and `pages_read_user_content` permissions; reading Page video posts requires Page admin access. If you do not manage a Page, Page Public Content Access is required where approved. Meta also documents a maximum of 100 feed posts per request and approximately 600 ranked published posts per year. It is not a global Facebook video search provider. The current Graph API explicitly says the Page Video Reels edge cannot be read, so Facebook Reels are not supported by this integration. See [Page Feed requirements and limitations](https://developers.facebook.com/docs/graph-api/reference/page/feed/) and [Page Video Reels](https://developers.facebook.com/docs/graph-api/reference/page/video_reels/).
+
+## API endpoints
+
+| Endpoint | Method | Purpose |
+|---|---|---|
+| `/api/v1/health` | GET | Database, cache and provider health |
+| `/api/v1/trending` | GET | Live provider discovery for current popular content |
+| `/api/v1/discover` | GET | Live discovery, optional query/category/provider filter |
+| `/api/v1/search?q=...` | GET | Search live providers |
+| `/api/v1/providers/status` | GET | Provider credential/configuration status |
+| `/api/v1/sources` | GET | Provider registry health |
+| `/api/v1/categories` | GET | Categories from persisted real results |
+| `/api/v1/videos/{id}` | GET | Persisted video details |
+| `/api/v1/videos/{id}/metrics` | GET | Historical metrics |
+| `/api/v1/videos/{id}/verification` | GET | Verification record |
+| `/api/v1/insights` | GET | Persisted insights |
+| `/api/v1/workflow/run` | POST | Execute the eight-agent LangGraph pipeline and persist results |
+
+Example full-agent workflow request:
 
 ```bash
-# Backend only
-cd backend
-pip install -r requirements.txt
-uvicorn app.main:app --reload
+curl -X POST http://localhost:8000/api/v1/workflow/run \
+  -H 'Content-Type: application/json' \
+  -d '{"keywords":["AI","technology","gaming"],"discovery_limit":30}'
+```
 
-# Frontend only  
+## Local development
+
+Backend:
+
+```bash
+cd backend
+python -m venv .venv
+# Windows: .venv\\Scripts\\activate
+source .venv/bin/activate
+pip install -r requirements.txt
+playwright install chromium
+uvicorn app.main:app --reload
+```
+
+For local SQLite development, set `DATABASE_URL=sqlite:///./viral.db` and `REDIS_URL=redis://localhost:6379/0` in your environment. The full Celery schedule requires Redis.
+
+Frontend (in another terminal):
+
+```bash
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
-## License
+Set `NEXT_PUBLIC_API_URL=http://localhost:8000` before the Next.js build/dev process.
 
-MIT - See LICENSE file for details.
+## Tests
+
+Backend unit tests:
+
+```bash
+cd backend
+pytest -q
+python -m compileall -q app tests
+```
+
+Frontend:
+
+```bash
+cd frontend
+npm ci
+npm run build
+npm run lint
+```
+
+## Production deployment checklist
+
+Before exposing this service publicly:
+
+- Use HTTPS and a reverse proxy/WAF; restrict CORS to the real frontend origin.
+- Add authentication/authorization and rate limits to discovery/workflow endpoints. The current dashboard/API does not implement user login or role-based access control.
+- Use managed PostgreSQL and Redis, backups, monitoring and alerting.
+- Store tokens in a secrets manager; never put platform tokens in the browser or source control.
+- Implement token rotation/refresh and monitor provider quota/permission errors.
+- Review source-site terms, robots directives, copyright/privacy requirements and Meta/Google platform policies before enabling HTML/browser discovery.
+- Validate all provider permissions using your actual developer accounts.
+- Run the frontend production build and Docker image build in an environment with package-registry access.
+- Run the LangGraph workflow with actual provider credentials and verify its output, runtime and cost before scheduling it at scale.
+
+The repository contains the implementation and backend test suite, but external account approval, production secrets, live platform acceptance tests, frontend dependency installation/build and Docker image build must be completed in the target deployment environment before calling the deployment production-ready.
+
+
+## Configure live platform credentials
+
+See [PLATFORM_SETUP.md](PLATFORM_SETUP.md) for the official Google/Meta setup steps, exact token types, required permissions, environment variables, and live connection tests. Keep `.env` local; it is intentionally excluded from distributable ZIP files.

@@ -1,13 +1,8 @@
-"""Video sources endpoints."""
-
-from fastapi import APIRouter, Depends
-from sqlalchemy.orm import Session
-
-from app.db.base import get_db
-from app.models.source_provider_models import SourceProvider
-
+"""Discovery source status endpoint."""
+from fastapi import APIRouter
+from app.discovery.providers.registry import get_registry
 router = APIRouter()
 
 @router.get("/sources")
-async def get_sources(db: Session = Depends(get_db)):
-    return db.query(SourceProvider).all()
+def get_sources():
+    return get_registry().get_provider_status()

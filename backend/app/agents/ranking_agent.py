@@ -23,6 +23,7 @@ class ViralRankingAgent(BaseVideoAgent):
     """
 
     def __init__(self, config: Optional[Dict[str, Any]] = None):
+        config = config or {}
         super().__init__(
             name="ViralRanking",
             description="Calculates viral scores and ranks videos",

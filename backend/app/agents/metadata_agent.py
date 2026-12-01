@@ -26,6 +26,7 @@ class MetadataExtractionAgent(BaseVideoAgent):
     """
 
     def __init__(self, config: Optional[Dict[str, Any]] = None):
+        config = config or {}
         super().__init__(
             name="MetadataExtraction",
             description="Extracts and normalizes video metadata from discovery results",

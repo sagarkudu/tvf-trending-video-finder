@@ -4,6 +4,7 @@ import logging
 from datetime import datetime
 from celery import shared_task
 from app.workers.celery_app import celery_app
+from app.models.video_models import Video
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +28,8 @@ def update_all_viral_scores(self, limit: int = 100):
     from app.models.video_models import Video, VideoMetrics, ViralScore, TrendingRanking, VideoStatus
     from app.services.scoring import ViralScorer, calculate_video_score, rank_videos_by_score
 
-    db = next(get_db())
+    db_generator = get_db()
+    db = next(db_generator)
     scorer = ViralScorer()
 
     try:
@@ -54,7 +56,7 @@ def update_all_viral_scores(self, limit: int = 100):
                 ).order_by(VideoMetrics.captured_at.asc()).all()
 
                 # Get cross-source signal count
-                source_count = video.sources.count() if hasattr(video, 'sources') else 1
+                source_count = len(video.sources) if hasattr(video, 'sources') else 1
                 cross_source_cache[video.id] = source_count
 
                 # Calculate topic momentum (simplified)
@@ -140,52 +142,82 @@ def update_all_viral_scores(self, limit: int = 100):
 
     finally:
         db.close()
+        try:
+            next(db_generator)
+        except StopIteration:
+            pass
 
 
 @celery_app.task(
     bind=True,
     name="app.workers.tasks.scoring.collect_metrics",
+    max_retries=2,
 )
 def collect_metrics(self, video_ids: list = None):
-    """
-    Collect engagement metrics for videos.
-
-    Args:
-        video_ids: Optional list of video IDs to update. If None, update all verified.
-    """
+    """Fetch fresh metrics from official providers; never snapshot stale values as new."""
     from app.db.base import get_db
     from app.models.video_models import Video, VideoMetrics, VideoStatus
+    from app.discovery.providers.registry import get_registry
+    from app.discovery.providers import register_all_providers
+    from app.core.config import settings
+    import asyncio
 
-    db = next(get_db())
-
+    db_generator = get_db()
+    db = next(db_generator)
+    registry = get_registry()
     try:
-        query = db.query(Video).filter(Video.status == VideoStatus.VERIFIED)
+        if not registry.get_all_providers():
+            register_all_providers(registry, config=settings.PROVIDER_CONFIG)
+        query = db.query(Video).filter(Video.status.in_([VideoStatus.VERIFIED, VideoStatus.PARTIALLY_VERIFIED]))
         if video_ids:
             query = query.filter(Video.id.in_(video_ids))
-
         videos = query.limit(50).all()
 
+        async def fetch_one(video):
+            provider = registry.get_provider((video.source_platform or "").lower())
+            if provider is None:
+                return video.id, None
+            try:
+                metrics = await provider.fetch_engagement_metrics(video.original_url)
+                return video.id, metrics
+            except Exception as exc:
+                logger.warning("Metric refresh failed for video %s: %s", video.id, exc)
+                return video.id, None
+
+        async def fetch_all():
+            return await asyncio.gather(*(fetch_one(video) for video in videos))
+        metrics_by_id = dict(asyncio.run(fetch_all()))
+        collected = 0
         for video in videos:
-            # In production, fetch actual metrics from providers
-            # For now, create placeholder metrics
-            metrics = VideoMetrics(
-                video_id=video.id,
-                view_count=video.verified_view_count,
-                like_count=video.verified_like_count,
-                comment_count=video.verified_comment_count,
-                captured_at=datetime.utcnow(),
-            )
-            db.add(metrics)
-
+            metrics = metrics_by_id.get(video.id)
+            if not metrics:
+                continue
+            view_count = metrics.get("view_count")
+            like_count = metrics.get("like_count")
+            comment_count = metrics.get("comment_count")
+            # Update only fields explicitly returned by the source API.
+            if view_count is not None:
+                video.verified_view_count = int(view_count)
+            if like_count is not None:
+                video.verified_like_count = int(like_count)
+            if comment_count is not None:
+                video.verified_comment_count = int(comment_count)
+            db.add(VideoMetrics(video_id=video.id, view_count=view_count, like_count=like_count,
+                                comment_count=comment_count, share_count=metrics.get("share_count"),
+                                captured_at=datetime.utcnow(), source_url=video.original_url))
+            collected += 1
         db.commit()
-        return {"metrics_collected": len(videos)}
-
-    except Exception as e:
-        logger.error(f"Metrics collection failed: {e}")
+        return {"videos_checked": len(videos), "fresh_metric_snapshots": collected}
+    except Exception as exc:
         db.rollback()
-        raise
+        logger.exception("Metric collection failed")
+        raise self.retry(exc=exc)
     finally:
         db.close()
+        try:
+            next(db_generator)
+        except StopIteration:
+            pass
 
 
 def _calculate_topic_momentum(category: str) -> float:

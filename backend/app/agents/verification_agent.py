@@ -32,6 +32,7 @@ class VideoVerificationAgent(BaseVideoAgent):
     """
 
     def __init__(self, config: Optional[Dict[str, Any]] = None):
+        config = config or {}
         super().__init__(
             name="VideoVerification",
             description="Validates video URLs, confirms accessibility, and checks authenticity",
@@ -54,19 +55,30 @@ class VideoVerificationAgent(BaseVideoAgent):
 
         start_time = time.time()
 
-        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-            for video in videos[:self.max_videos]:
-                result = await self._verify_single_video(client, video, validate_thumbnails)
-                if result["status"] == "verified":
+        import asyncio
+        semaphore = asyncio.Semaphore(10)
+        async with httpx.AsyncClient(timeout=self.timeout_seconds, follow_redirects=True) as client:
+            async def verify_one(video):
+                async with semaphore:
+                    return video, await self._verify_single_video(client, video, validate_thumbnails)
+            results = await asyncio.gather(*(verify_one(video) for video in videos[:self.max_videos]), return_exceptions=True)
+            for result in results:
+                if isinstance(result, Exception):
+                    logger.warning("Video verification task failed: %s", result)
+                    continue
+                video, checks = result
+                if checks["status"] == "verified":
                     verified_videos.append(video)
                     video.verification_status = "verified"
-                    video.verification_confidence = result["confidence"]
-                elif result["status"] == "partial":
+                    video.verification_confidence = checks["confidence"]
+                elif checks["status"] == "partial":
                     partial_verification.append(video)
                     video.verification_status = "partial"
+                    video.verification_confidence = checks["confidence"]
                 else:
                     rejected_videos.append(video)
                     video.verification_status = "rejected"
+                    video.verification_confidence = checks["confidence"]
 
         execution_time = time.time() - start_time
 
@@ -98,7 +110,7 @@ class VideoVerificationAgent(BaseVideoAgent):
 
         # Check URL resolution
         try:
-            response = await client.get(video.url, follow_redirects=True)
+            response = await client.head(video.url, follow_redirects=True)
             if response.status_code == 200:
                 checks["url_resolves"] = True
             else:
@@ -117,27 +129,53 @@ class VideoVerificationAgent(BaseVideoAgent):
             except Exception as e:
                 issues.append(f"Thumbnail check failed: {str(e)}")
 
-        # Check metadata consistency
-        if video.title:
+        # Metadata consistency requires a title, URL and source/provider provenance.
+        metadata = video.source_metadata or {}
+        if video.title and video.url and (metadata.get("provider") or video.platform):
             checks["metadata_consistent"] = True
         else:
-            issues.append("Missing title")
+            issues.append("Missing title, URL or source provenance")
 
-        # Check for video content (basic check)
+        # A resolving webpage alone is not proof of video content. Require an official
+        # provider media identifier/type, a recognizable video permalink pattern, or
+        # a direct media resource. Never download the full video body for this check.
         if checks["url_resolves"]:
-            checks["has_video_content"] = True
+            from urllib.parse import urlparse, parse_qs
+            parsed = urlparse(video.url)
+            host = parsed.netloc.lower()
+            path = parsed.path.lower()
+            provider = str(metadata.get("provider") or "").lower()
+            platform = str(video.platform or "").lower()
+            youtube_url = (host.endswith("youtube.com") and path == "/watch" and bool(parse_qs(parsed.query).get("v"))) or host.endswith("youtu.be")
+            instagram_url = host.endswith("instagram.com") and ("/reel/" in path or "/p/" in path)
+            facebook_url = (host.endswith("facebook.com") and ("/watch" in path or "/videos/" in path or "/reel/" in path)) or host.endswith("fb.watch")
+            tiktok_url = host.endswith("tiktok.com") and "/video/" in path
+            reddit_url = host.endswith("reddit.com") and "/comments/" in path
+            provider_video_evidence = (
+                (provider == "youtube" and bool(metadata.get("video_id")))
+                or (provider == "instagram" and metadata.get("media_type") in {"VIDEO", "REELS"})
+                or (provider == "facebook" and "video" in str(metadata.get("attachment_type", "")).lower())
+                or (provider == "reddit" and bool(metadata.get("is_native_reddit_video")))
+            )
+            platform_url_evidence = ((platform == "youtube" and youtube_url)
+                or (platform == "instagram" and instagram_url)
+                or (platform == "facebook" and facebook_url)
+                or (platform == "tiktok" and tiktok_url)
+                or (platform == "reddit" and reddit_url))
+            direct_media = path.endswith((".mp4", ".m3u8", ".webm", ".mov"))
+            checks["has_video_content"] = provider_video_evidence or platform_url_evidence or direct_media
 
         # Determine verification status
         passed_checks = sum(1 for v in checks.values() if v)
 
-        if passed_checks >= 3:
+        if checks["has_video_content"] and checks["url_resolves"] and checks["metadata_consistent"] and passed_checks >= 3:
             return {
                 "status": "verified",
                 "confidence": 0.9,
                 "checks": checks,
                 "issues": issues,
             }
-        elif passed_checks >= 2:
+        elif checks["url_resolves"] and checks["metadata_consistent"] and passed_checks >= 2:
             return {
                 "status": "partial",
                 "confidence": 0.5,

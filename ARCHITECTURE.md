@@ -1,348 +1,81 @@
-# Multi-Source AI-Powered Viral Video Discovery Platform
+# ViralScope Architecture
 
-## Architecture Overview
+This document reflects the current source tree. For deployment and API configuration, see [README.md](README.md), [INTEGRATION_SETUP.md](INTEGRATION_SETUP.md) and [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md).
 
-This document describes the architecture of the **AI-Powered Multi-Source Viral Video Discovery Platform** - a production-ready system that automatically discovers, validates, analyzes, and ranks the top trending videos from multiple independent sources across the internet.
+## Runtime topology
 
----
-
-## System Goals
-
-- **Platform Independent**: The system discovers videos from multiple sources, NOT dependent on any single platform
-- **Authenticity Verified**: Never fabricate videos, thumbnails, statistics, or engagement metrics
-- **AI-Powered**: Uses specialized AI agents for discovery, verification, and ranking
-- **Real Results**: Only verified, accessible, and genuine videos appear in results
-
----
-
-## Technology Stack
-
-### Backend
-- **Framework**: FastAPI (Python 3.12+)
-- **Database**: PostgreSQL with SQLAlchemy ORM
-- **Caching**: Redis
-- **Background Tasks**: Celery with Redis broker
-- **Authentication**: OpenAI API integration
-
-### Frontend
-- **Framework**: Next.js 14 (React 18, TypeScript)
-- **Styling**: Tailwind CSS
-- **Animations**: Framer Motion
-- **Deployment**: Dockerized for production
-
-### Orchestration
-- **Agent Framework**: Custom multi-agent system with LangGraph-style patterns
-- **8 Specialized Agents**: Each handles a specific stage of the pipeline
-
----
-
-## Multi-Agent Architecture
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                    Workflow Orchestration                        │
-│                                                                  │
-│  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐              │
-│  │  Discovery  │──│ Metadata    │──│ Verification│              │
-│  │     Agent   │  │  Agent      │  │    Agent    │              │
-│  └─────────────┘  └─────────────┘  └─────────────┘              │
-│         │               │                   │                   │
-│         ▼               ▼                   ▼                   │
-│  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐              │
-│  │ Content     │  │ Trend       │  │ Ranking     │              │
-│  │ Analysis    │──│ Detection   │──│    Agent    │              │
-│  │    Agent    │  │    Agent    │  │             │              │
-│  └─────────────┘  └─────────────┘  └─────────────┘              │
-│         │                                 │                      │
-│         ▼                                 ▼                      │
-│  ┌─────────────┐                  ┌─────────────┐              │
-│  │ Quality     │                  │  Insights   │              │
-│  │ Assurance   │                  │    Agent    │              │
-│  │    Agent    │                  │             │              │
-│  └─────────────┘                  └─────────────┘              │
-│                                                                  │
-│                         ↓                                      │
-│              ┌──────────────────────┐                          │
-│              │   Top 10 Verified    │                          │
-│              │    Trending Videos     │                          │
-│              └──────────────────────┘                          │
-└─────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart LR
+  UI[Next.js live dashboard] --> API[FastAPI REST API]
+  API --> REG[Provider registry]
+  REG --> YT[YouTube Data API]
+  REG --> IG[Instagram Graph API]
+  REG --> FB[Facebook Page Feed API]
+  REG --> RSS[RSS feeds]
+  REG --> SEARCH[Search / Media / Web Indexer]
+  REG --> REDDIT[Reddit API]
+  API --> DB[(PostgreSQL)]
+  API --> REDIS[(Redis cache)]
+  BEAT[Celery Beat] --> WORKER[Celery worker]
+  WORKER --> REG
+  WORKER --> DB
+  API --> GRAPH[LangGraph workflow]
+  GRAPH --> AGENTS[Eight specialized agents]
+  AGENTS --> DB
 ```
 
-### Agent Details
+## Provider contract
 
-| Agent | Responsibilities | Key Outputs |
-|-------|---------------|-------------|
-| **Multi-Source Discovery Agent** | Discovers videos from multiple independent sources | List of VideoInfo objects with URLs and basic metadata |
-| **Metadata Extraction Agent** | Extracts and normalizes video titles, descriptions, creators | Clean, consistent metadata structure |
-| **Video Verification Agent** | Validates video URLs, checks accessibility, verifies authenticity | VERIFIED / PARTIALLY_VERIFIED / REJECTED status |
-| **Content Analysis Agent** | Identifies topics, categories, extracts keywords | Category classification, tags, AI-generated summaries |
-| **Viral Trend Detection Agent** | Detects rapid growth patterns, identifies viral signals | Trend velocity indicators, growth metrics |
-| **Viral Ranking Agent** | Calculates viral scores, ranks videos for Top 10 | Final ranking positions, viral scores |
-| **Quality Assurance Agent** | Final validation, ensures no fake/unverified content | Confirmed top 10 verified videos |
-| **AI Intelligence Agent** | Generates insights about trends and patterns | Daily trend reports, category insights |
+Every provider implements `VideoProvider` and returns a `ProviderResult` containing normalized `VideoInfo` records. Provider metadata is retained in `source_metadata`; missing source metrics remain `None`. A video can have multiple `VideoSource` rows so cross-source sightings are preserved without duplicating the video record.
 
----
+### Providers
 
-## Viral Scoring Algorithm
+| Provider | Discovery method | Access model |
+|---|---|---|
+| YouTube | `videos.list(chart=mostPopular)` and `search.list` + `videos.list` | API key and quota |
+| Instagram | `ig_hashtag_search` + `recent_media` | Eligible professional account, token, permissions and app access |
+| Facebook | `/{page-id}/feed` video attachments | Authorized Page token/role or applicable public-content access |
+| Reddit | Reddit public/OAuth endpoints | Rate limits and Reddit policies |
+| RSS | RSS/Atom feeds | Public feeds and source terms |
+| Search | DuckDuckGo HTML results | Best-effort HTML parsing |
+| Media/News | Configured publisher pages | Best-effort HTML parsing |
+| Web Indexer | Playwright against configured sources | Site terms, robots rules and rate limits must be respected |
 
-The scoring system calculates viral potential using these weighted factors:
+The platform APIs are permission constrained. Facebook Page Feed does not provide a global video search and does not return Page Reels; Meta documents the Page Video Reels edge as not readable. Instagram API does not provide unrestricted public Reels search. See official links in [README.md](README.md).
 
-| Factor | Weight | Description |
-|--------|--------|-------------|
-| View Growth Velocity | 30% | How quickly views are increasing |
-| Engagement Rate | 20% | Likes, comments, shares relative to views |
-| Engagement Growth | 15% | Historical engagement acceleration |
-| Content Recency | 15% | How recent the video is |
-| Cross-Source Signals | 10% | Popularity across multiple platforms |
-| Topic Momentum | 10% | Emerging trends and categories |
+## Eight-agent LangGraph pipeline
 
-**Formula:**
-```
-Viral Score = (0.30 × View Growth) 
-            + (0.20 × Engagement Rate) 
-            + (0.15 × Engagement Growth) 
-            + (0.15 × Recency) 
-            + (0.10 × Cross-Source Signals) 
-            + (0.10 × Topic Momentum)
-```
+The `VideoDiscoveryWorkflow` builds a LangGraph `StateGraph` with sequential nodes:
 
-Each factor is normalized to a 0-100 scale for fair comparison.
+1. Multi-Source Discovery
+2. Metadata Extraction
+3. Video Verification
+4. Content Analysis
+5. Viral Trend Detection
+6. Viral Ranking
+7. Quality Assurance
+8. AI Intelligence / Insights
 
----
+The workflow endpoint is `POST /api/v1/workflow/run`. It returns provider results, ranked/validated video records, insights and execution diagnostics. It persists source-backed records and generated insights.
 
-## Data Flow Pipeline
+The intelligence agent uses OpenAI Chat Completions when `OPENAI_API_KEY` is configured. It sends only supplied video metadata and instructs the model not to infer unsupported growth, reach or statistics. Without an API key, it uses deterministic evidence-grounded rules.
 
-```
-Source Providers → Discovery → Verification → Content Analysis → Trend Detection → Scoring → Ranking → Quality Check → Insights → API Response
-```
+## Persistence
 
-### Pipeline Steps:
+- `videos`: one normalized video row per canonical source URL.
+- `video_sources`: provider provenance, source metadata and primary-source marker.
+- `video_metrics`: timestamped source-reported metric snapshots.
+- `viral_scores` and `trending_rankings`: calculated scores and rankings.
+- `video_verifications`: verification checks and outcomes.
+- `discovery_jobs`: background discovery execution history.
+- `ai_insights`: generated insight records.
 
-1. **Discovery**: Run discovery from all active providers in parallel
-2. **Normalization**: Convert diverse source formats to standard VideoInfo
-3. **Deduplication**: Remove duplicate videos appearing across sources
-4. **Verification**: Check each video URL resolves and contains real content
-5. **Metadata Extraction**: Pull detailed information from verified URLs
-6. **Content Analysis**: Categorize and tag videos using semantic analysis
-7. **Trend Detection**: Calculate growth velocity and momentum
-8. **Scoring**: Apply viral scoring algorithm
-9. **Ranking**: Sort by score and select Top 10
-10. **Quality Assurance**: Final validation before publishing
-11. **Insights**: Generate AI insights about the trending results
+The Celery worker registers its own providers because it runs in a separate process. The scheduled metric refresh fetches fresh metrics only from providers that implement an official metric method; it does not manufacture historical values from stale records.
 
----
+## Frontend data flow
 
-## Database Schema
+The Next.js pages call `frontend/lib/api.ts`. There is no mock-data fallback. If a provider is not configured or returns no results, the page shows an empty state or an error rather than fabricated videos. The browser API URL is configured through `NEXT_PUBLIC_API_URL` at build time and must be reachable from the browser.
 
-### Core Tables
+## Operational boundaries
 
-```
-videos
-├── id (PK)
-├── title, description, original_url
-├── thumbnail_url, creator_name, source_platform
-├── category, tags, summary
-├── published_at, created_at, updated_at
-├── status (VERIFIED/PARTIALLY_VERIFIED/REJECTED/PENDING)
-├── verification_confidence
-├── verified_view_count, like_count, comment_count
-└── last_verified_at
-
-trending_rankings
-├── id, video_id (FK), position
-├── rank_date, ranking_reason, score
-
-viral_scores
-├── id, video_id (FK), calculated_at
-├── All factor scores (view_growth, engagement_rate, etc.)
-├── total_score, confidence
-└── score_breakdown
-
-ai_insights
-├── id, created_at, insight_type
-├── title, content
-├── confidence, related_videos
-```
-
----
-
-## API Endpoints
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/api/v1/health` | GET | Health check with database/cache status |
-| `/api/v1/trending` | GET | Top 10 trending videos |
-| `/api/v1/videos/{id}` | GET | Video details |
-| `/api/v1/videos/{id}/metrics` | GET | Historical engagement metrics |
-| `/api/v1/videos/{id}/verification` | GET | Verification status |
-| `/api/v1/categories` | GET | Available video categories |
-| `/api/v1/insights` | GET | AI-generated daily insights |
-| `/api/v1/discover` | GET | Manual video discovery |
-| `/api/v1/search?q=...` | GET | Search videos by query |
-| `/api/v1/sources` | GET | Available discovery sources |
-
----
-
-## Verification Requirements (Anti-Fabrication)
-
-The system will **NEVER**:
-
-- ✗ Fabricate video URLs
-- ✗ Generate fake thumbnails
-- ✗ Invent view counts or engagement metrics
-- ✗ Label a video viral without supporting evidence
-- ✗ Show a rejected or unavailable video
-- ✗ Present estimated metrics as actual measurements
-
-### Verification Process
-
-1. URL must resolve with HTTP 200
-2. Page must contain actual video content
-3. Thumbnail must be valid and accessible
-4. Metadata must match page content
-5. Video must not be duplicate of another source
-6. Engagement metrics must be from reliable sources
-7. Video must pass content-quality checks
-
----
-
-## Source Provider Framework
-
-New discovery sources can be added without modifying core logic:
-
-```python
-class MyProvider(VideoProvider):
-    @property
-    def provider_name(self) -> str:
-        return "my_video_source"
-    
-    @property
-    def display_name(self) -> str:
-        return "My Video Source"
-    
-    async def discover_videos(self, query: str = None, limit: int = 10):
-        # Implement discovery logic
-        return ProviderResult(
-            success=True,
-            videos=[VideoInfo(...), ...],
-        )
-```
-
----
-
-## Frontend Features
-
-### Homepage Layout
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│  Header: Logo, Navigation, Search                             │
-├─────────────────────────────────────────────────────────────────┤
-│  Hero Section: "Discover What's Going Viral"                    │
-│  Stats: Verified Videos, Exploding Content, Daily Insights      │
-├─────────────────────────────────────────────────────────────────┤
-│  Category Filter: Dropdown to filter by content type            │
-├─────────────────────────────────────────────────────────────────┤
-│  Video Gallery: Top 10 Trending Videos (Horizontal Auto-Scroll) │
-│  - Shows 5 cards on desktop, 3 on tablet, 1-2 on mobile        │
-│  - Auto-advance every 4 seconds                                 │
-│  - Manual left/right navigation                                 │
-│  - Pause on hover                                               │
-│  - Position indicators                                          │
-├─────────────────────────────────────────────────────────────────┤
-│  AI Insights Section: Generated trend analysis                 │
-└─────────────────────────────────────────────────────────────────┘
-```
-
-### Video Card Features
-
-- Thumbnail image
-- Video title (with truncation)
-- Creator/publisher name
-- Original source platform
-- View count (if verified)
-- Engagement metrics
-- Publication date
-- Viral score
-- Trending rank
-- Verification badge
-
----
-
-## Security & Compliance
-
-- Respects robots.txt and platform terms of service
-- Uses only authorized public data sources
-- Environment variables protect API keys (no hardcoded secrets)
-- Request throttling prevents abuse
-- URL validation prevents SSRF attacks
-- Content sanitization prevents XSS
-- Links to original publishers (no unauthorized redistribution)
-
----
-
-## Deployment Instructions
-
-```bash
-# 1. Clone repository
-git clone <repository-url>
-cd viral-video-discovery
-
-# 2. Set up environment
-cp .env.example .env
-# Edit .env with your OPENAI_API_KEY
-
-# 3. Start services
-docker-compose up -d
-
-# 4. Initialize database
-docker-compose exec backend python -c "from app.db.base import init_db; init_db()"
-
-# 5. Access the application
-# Frontend: http://localhost:3000
-# API Docs: http://localhost:8000/docs
-# Redis Commander: http://localhost:8081
-```
-
----
-
-## Project Structure
-
-```
-viral-video-discovery/
-├── backend/
-│   ├── app/
-│   │   ├── api/v1/endpoints/     # API route handlers
-│   │   ├── agents/                 # 8 specialized AI agents
-│   │   ├── orchestration/          # Multi-agent workflow
-│   │   ├── core/                   # Configuration
-│   │   ├── db/                     # Database setup
-│   │   ├── discovery/providers/    # Source provider framework
-│   │   ├── models/                 # SQLAlchemy models
-│   │   ├── services/              # Scoring, caching
-│   │   ├── workers/               # Celery tasks
-│   │   └── main.py                 # FastAPI entry point
-│   ├── Dockerfile
-│   └── requirements.txt
-├── frontend/
-│   ├── app/                        # Page components
-│   ├── components/                 # React components
-│   ├── lib/                        # API client
-│   ├── Dockerfile
-│   ├── package.json
-│   └── tailwind.config.js
-├── docker-compose.yml
-└── .env.example
-```
-
----
-
-## Key Differentiators
-
-1. **Multi-Source**: Not locked to YouTube, Instagram, TikTok, or any single platform
-2. **Verified Content**: Only shows videos that pass 10-point verification
-3. **No Fabrication**: Never invents data - if data doesn't exist, it's not shown
-4. **AI-Powered**: Agents use LLMs for semantic understanding, not for fabricating data
-5. **Transparent**: Shows verification status, viral scores, and reasoning
-6. **Extensible**: New discovery sources can be added via provider interface
+The repository includes a production-oriented Compose topology, but public production launch still requires authentication/authorization, rate limiting, secrets management, HTTPS, backups, monitoring, platform credential approvals and successful live build/acceptance tests. See [PRODUCTION_READINESS.md](PRODUCTION_READINESS.md).

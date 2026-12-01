@@ -1,0 +1,198 @@
+from datetime import datetime, timezone
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.db.base import Base
+from app.models.source_provider_models import VideoInfo, ProviderResult
+from app.models.video_models import Video, VideoSource
+from app.services.discovery_service import persist_video, video_to_api
+
+
+def make_session():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    return sessionmaker(bind=engine)()
+
+
+def test_live_provider_video_is_normalized_without_fake_metrics():
+    item = VideoInfo(
+        title="Actual source result", url="https://www.youtube.com/watch?v=abc123",
+        platform="youtube", view_count=12345, published_at=datetime.now(timezone.utc),
+        source_metadata={"provider": "youtube", "video_id": "abc123"},
+    )
+    result = video_to_api(item)
+    assert result["title"] == "Actual source result"
+    assert result["verified_view_count"] == 12345
+    assert result["verified_like_count"] is None
+    assert result["source_platform"] == "youtube"
+    assert result["status"] == "partially_verified"
+
+
+def test_persist_video_upserts_by_canonical_url():
+    db = make_session()
+    try:
+        first = VideoInfo(title="First title", url="https://youtu.be/abc", platform="youtube", view_count=10)
+        row1 = persist_video(db, first)
+        db.commit()
+        second = VideoInfo(title="Updated title", url="https://youtu.be/abc", platform="youtube", view_count=20)
+        row2 = persist_video(db, second)
+        db.commit()
+        assert row1.id == row2.id
+        saved = db.query(Video).filter_by(original_url="https://youtu.be/abc").one()
+        assert saved.title == "Updated title"
+        assert saved.verified_view_count == 20
+    finally:
+        db.close()
+
+
+def test_persist_video_keeps_all_provider_sources():
+    db = make_session()
+    try:
+        item = VideoInfo(title="Cross-source video", url="https://youtube.com/watch?v=multi",
+            platform="youtube", source_metadata={
+                "provider": "youtube",
+                "source_records": [
+                    {"provider_name": "youtube", "source_metadata": {"provider": "youtube"}},
+                    {"provider_name": "rss_feed", "source_metadata": {"provider": "rss_feed"}},
+                ],
+            })
+        row = persist_video(db, item)
+        db.commit()
+        sources = db.query(VideoSource).filter_by(video_id=row.id).all()
+        assert {source.provider_name for source in sources} == {"youtube", "rss_feed"}
+    finally:
+        db.close()
+
+
+def test_youtube_provider_reports_missing_api_key(monkeypatch):
+    import asyncio
+    from app.discovery.providers.youtube_provider import YouTubeProvider
+    monkeypatch.delenv("YOUTUBE_API_KEY", raising=False)
+    result = asyncio.run(YouTubeProvider({}).discover_videos(limit=3))
+    assert result.success is False
+    assert "API key" in result.error_message
+
+
+def test_instagram_provider_requires_authorized_professional_account(monkeypatch):
+    import asyncio
+    from app.discovery.providers.instagram_provider import InstagramProvider
+    monkeypatch.delenv("INSTAGRAM_ACCESS_TOKEN", raising=False)
+    monkeypatch.delenv("INSTAGRAM_USER_ID", raising=False)
+    result = asyncio.run(InstagramProvider({}).discover_videos(limit=3))
+    assert result.success is False
+    assert "INSTAGRAM_USER_ID" in result.error_message
+
+
+def test_facebook_provider_requires_page_access(monkeypatch):
+    import asyncio
+    from app.discovery.providers.facebook_provider import FacebookProvider
+    monkeypatch.delenv("FACEBOOK_ACCESS_TOKEN", raising=False)
+    monkeypatch.delenv("FACEBOOK_PAGE_ID", raising=False)
+    monkeypatch.delenv("FACEBOOK_PAGE_IDS", raising=False)
+    result = asyncio.run(FacebookProvider({}).discover_videos(limit=3))
+    assert result.success is False
+    assert "FACEBOOK_PAGE_IDS" in result.error_message
+
+
+def test_platform_parsers_preserve_only_source_returned_metrics():
+    from app.discovery.providers.instagram_provider import InstagramProvider
+    from app.discovery.providers.facebook_provider import FacebookProvider
+
+    instagram = InstagramProvider({})._parse_media({
+        "id": "ig-1", "media_type": "VIDEO", "permalink": "https://www.instagram.com/reel/abc/",
+        "caption": "A real reel", "username": "creator", "timestamp": "2026-11-30T10:00:00Z",
+        "like_count": 10, "comments_count": 2,
+    }, "viral")
+    assert instagram is not None
+    assert instagram.view_count is None
+    assert instagram.like_count == 10
+    assert instagram.comment_count == 2
+
+    facebook = FacebookProvider({})._parse_attachment(
+        {"message": "Page video", "permalink_url": "https://www.facebook.com/page/posts/123",
+         "created_time": "2026-11-30T10:00:00+0000"},
+        {"media_type": "video", "target": {"url": "https://www.facebook.com/watch/?v=123"}},
+        "page-1",
+    )
+    assert facebook is not None
+    assert facebook.view_count is None
+    assert facebook.like_count is None
+    assert facebook.platform == "facebook"
+
+
+def test_discover_live_persists_real_provider_payload_and_provenance():
+    import asyncio
+    from app.discovery.base.provider import VideoProvider
+    from app.discovery.providers.registry import get_registry
+    from app.services.discovery_service import discover_live
+
+    class FakeProvider(VideoProvider):
+        @property
+        def provider_name(self):
+            return "test_live_source"
+        @property
+        def display_name(self):
+            return "Test live source"
+        async def discover_videos(self, query=None, limit=10):
+            return ProviderResult(success=True, provider_name=self.provider_name, videos=[
+                VideoInfo(title="Provider-returned video", url="https://www.youtube.com/watch?v=test123",
+                    platform="youtube", view_count=100, source_metadata={"provider": self.provider_name})
+            ])
+        async def fetch_video_metadata(self, video_url):
+            return None
+        async def validate_video(self, video_url):
+            return True
+
+    db = make_session()
+    registry = get_registry()
+    provider = FakeProvider({})
+    registry.register_provider(provider.provider_name, provider)
+    try:
+        result = asyncio.run(discover_live(None, 10, db, [provider.provider_name]))
+        assert result["count"] == 1
+        assert result["videos"][0]["title"] == "Provider-returned video"
+        assert db.query(Video).filter_by(original_url="https://www.youtube.com/watch?v=test123").count() == 1
+        assert db.query(VideoSource).filter_by(provider_name=provider.provider_name).count() == 1
+    finally:
+        registry.unregister_provider(provider.provider_name)
+        db.close()
+
+
+def test_live_refresh_does_not_downgrade_previously_verified_record():
+    db = make_session()
+    try:
+        item = VideoInfo(title="Verified video", url="https://youtu.be/verified", platform="youtube", view_count=100)
+        row = persist_video(db, item)
+        row.status = "verified"
+        row.verification_confidence = 0.95
+        db.commit()
+        updated = VideoInfo(title="Verified video refreshed", url="https://youtu.be/verified", platform="youtube", view_count=200)
+        persist_video(db, updated)
+        db.commit()
+        saved = db.query(Video).filter_by(original_url="https://youtu.be/verified").one()
+        assert saved.status == "verified"
+        assert saved.verification_confidence == 0.95
+        assert saved.verified_view_count == 200
+    finally:
+        db.close()
+
+
+def test_discovery_rejects_generic_articles_from_video_gallery():
+    from app.services.discovery_service import _is_verified_video_candidate
+    article = VideoInfo(title="Research article", url="https://news.ycombinator.com/item?id=123",
+                        platform="hacker_news", source_metadata={"provider": "web_indexer"})
+    assert _is_verified_video_candidate(article) is False
+
+
+def test_discovery_accepts_platform_video_urls_only():
+    from app.services.discovery_service import _is_verified_video_candidate
+    youtube = VideoInfo(title="Actual YouTube video", url="https://www.youtube.com/watch?v=abc123",
+                        platform="youtube", source_metadata={"provider": "youtube"})
+    instagram = VideoInfo(title="Actual Reel", url="https://www.instagram.com/reel/abc123/",
+                          platform="instagram", source_metadata={"provider": "instagram", "media_type": "VIDEO"})
+    facebook = VideoInfo(title="Page video", url="https://www.facebook.com/page/posts/123",
+                         platform="facebook", source_metadata={"provider": "facebook", "is_video": True})
+    assert _is_verified_video_candidate(youtube) is True
+    assert _is_verified_video_candidate(instagram) is True
+    assert _is_verified_video_candidate(facebook) is True

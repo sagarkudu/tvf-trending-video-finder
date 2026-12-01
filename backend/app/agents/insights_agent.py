@@ -1,11 +1,15 @@
 """AI Intelligence Agent - Generates insights about trending videos."""
 
 import logging
+import json
+import os
+import httpx
 from typing import Dict, Any, List, Optional
 from datetime import datetime
 
 from app.agents.base import BaseVideoAgent, AgentResult
 from app.models.video_models import Video, AIInsight
+from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +28,7 @@ class AIIntelligenceAgent(BaseVideoAgent):
     """
 
     def __init__(self, config: Optional[Dict[str, Any]] = None):
+        config = config or {}
         super().__init__(
             name="AIIntelligence",
             description="Generates AI-powered insights about trending videos and topics",
@@ -52,14 +57,61 @@ class AIIntelligenceAgent(BaseVideoAgent):
         category_insights = self._analyze_categories(videos)
         insights.extend(category_insights)
 
+        generation_method = "rule_based"
+        llm_insights = await self._generate_llm_insights(videos)
+        if llm_insights:
+            insights = llm_insights
+            generation_method = "openai"
         return {
             "data": {
                 "insights": insights[:self.max_insights],
                 "generated_at": datetime.utcnow().isoformat(),
+                "generation_method": generation_method,
             },
-            "message": f"Generated {min(len(insights), self.max_insights)} insights",
-            "confidence": 0.9,
+            "message": f"Generated {min(len(insights), self.max_insights)} insights using {generation_method}",
+            "confidence": 0.75 if generation_method == "openai" else 0.55,
         }
+
+    async def _generate_llm_insights(self, videos: List[Video]) -> List[str]:
+        """Generate grounded insights from source-returned fields when an API key exists."""
+        api_key = settings.OPENAI_API_KEY
+        if not api_key or not videos:
+            return []
+        model = os.getenv("OPENAI_INSIGHTS_MODEL", "gpt-4o-mini")
+        evidence = [{
+            "title": video.title,
+            "description": (video.description or "")[:500],
+            "platform": video.source_platform,
+            "category": video.category,
+            "views": video.verified_view_count,
+            "likes": video.verified_like_count,
+            "comments": video.verified_comment_count,
+            "published_at": video.published_at.isoformat() if video.published_at else None,
+        } for video in videos[:30]]
+        prompt = (
+            "Analyze only the supplied video metadata. Return a JSON object with an `insights` array "
+            "of 1-5 concise, evidence-based observations. Do not infer view growth, causality, or "
+            "cross-platform reach without historical/cross-source evidence. Explicitly say when data is missing. "
+            "Do not invent statistics, creators, dates, or platform facts. Evidence: " + json.dumps(evidence, ensure_ascii=False)
+        )
+        try:
+            async with httpx.AsyncClient(timeout=35) as client:
+                response = await client.post(
+                    "https://api.openai.com/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                    json={"model": model, "temperature": 0.2,
+                          "response_format": {"type": "json_object"},
+                          "messages": [{"role": "system", "content": "You are a cautious data analyst. Never fabricate evidence."},
+                                       {"role": "user", "content": prompt}]},
+                )
+                response.raise_for_status()
+                content = response.json()["choices"][0]["message"]["content"]
+                parsed = json.loads(content)
+                values = parsed.get("insights", [])
+                return [str(value)[:700] for value in values if isinstance(value, str) and value.strip()][:self.max_insights]
+        except Exception as exc:
+            logger.warning("OpenAI insight generation failed; using evidence-based rules: %s", exc)
+            return []
 
     def _analyze_topics(self, videos: List[Video]) -> List[str]:
         """Analyze trending topics."""
@@ -80,7 +132,7 @@ class AIIntelligenceAgent(BaseVideoAgent):
         # Top topics
         sorted_topics = sorted(tag_counts.items(), key=lambda x: x[1], reverse=True)[:3]
         for tag, count in sorted_topics:
-            topics.append(f"#{tag} is trending with {count} videos")
+            topics.append(f"#{tag} appears in {count} of the discovered videos")
 
         return topics
 
@@ -89,20 +141,17 @@ class AIIntelligenceAgent(BaseVideoAgent):
         explanations = []
 
         for video in videos[:3]:  # Top 3 videos
-            reasons = []
-            if video.verified_view_count and video.verified_view_count > 10000:
-                reasons.append("massive view counts")
+            observations = []
+            if video.verified_view_count is not None:
+                observations.append(f"source-reported views: {video.verified_view_count:,}")
             if video.category:
-                reasons.append(f"{video.category.replace('_', ' ')} buzz")
+                observations.append(f"category: {video.category.replace('_', ' ')}")
             if video.published_at:
-                days_old = (datetime.utcnow() - video.published_at).days
-                if days_old <= 3:
-                    reasons.append("fresh release")
-                elif days_old <= 7:
-                    reasons.append("recent viral growth")
+                days_old = max(0, (datetime.utcnow() - video.published_at).days)
+                observations.append(f"published {days_old} day(s) ago")
 
-            if reasons:
-                explanations.append(f"'{video.title[:50]}...' trending because of: {', '.join(reasons)}")
+            if observations:
+                explanations.append(f"'{video.title[:50]}...' — " + "; ".join(observations))
 
         return explanations
 

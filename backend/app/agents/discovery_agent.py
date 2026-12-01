@@ -23,6 +23,7 @@ class MultiSourceDiscoveryAgent(BaseVideoAgent):
     """
 
     def __init__(self, config: Optional[Dict[str, Any]] = None):
+        config = config or {}
         super().__init__(
             name="MultiSourceDiscovery",
             description="Discovers trending videos from multiple independent sources across the internet",
@@ -30,7 +31,7 @@ class MultiSourceDiscoveryAgent(BaseVideoAgent):
         )
 
         # Configuration
-        self.max_providers = config.get("max_providers", 5)
+        self.max_providers = config.get("max_providers", 20)
         self.max_results_per_provider = config.get("max_results_per_provider", 20)
         self.search_keywords = config.get(
             "search_keywords",
@@ -67,13 +68,17 @@ class MultiSourceDiscoveryAgent(BaseVideoAgent):
             }
 
         search_terms = keywords or self.search_keywords
+        search_query = " ".join(search_terms[:3]) if keywords else None
+        broad_providers = {"instagram", "facebook", "rss_feed", "media_news", "web_indexer", "reddit", "reddit_video"}
 
         async def discover_from_provider(provider) -> Dict[str, Any]:
             """Discover videos from a single provider."""
             try:
-                # Use search keywords for discovery
-                query = " ".join(search_terms[:3])  # Limit to top 3 keywords
-                result = await provider.discover_videos(query=query, limit=self.max_results_per_provider)
+                # Providers have different discovery semantics: Instagram expects a single
+                # hashtag, Facebook reads authorized Page feeds, and feed/indexer sources
+                # perform broad discovery. Do not send a multiword query as an Instagram tag.
+                query = None if provider.provider_name in broad_providers else search_query
+                result = await provider.discover_videos(query=query, limit=min(self.max_results_per_provider, limit))
 
                 return {
                     "provider_name": provider.provider_name,
@@ -118,7 +123,7 @@ class MultiSourceDiscoveryAgent(BaseVideoAgent):
                 successful_providers.append(provider_name)
 
         # Deduplicate videos across providers
-        unique_videos = self._deduplicate_videos(all_videos)
+        unique_videos = self._deduplicate_videos(all_videos)[:limit]
 
         return {
             "data": {

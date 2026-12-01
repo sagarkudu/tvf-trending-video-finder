@@ -1,6 +1,7 @@
 """Background tasks for video discovery."""
 
 import logging
+from datetime import datetime
 from celery import shared_task
 from app.workers.celery_app import celery_app
 
@@ -29,18 +30,26 @@ def run_discovery_pipeline(self, category: str = None, limit: int = 50):
     """
     from app.db.base import get_db
     from app.discovery.providers.registry import get_registry
-    from app.models.video_models import Video, VideoSource, DiscoveryJob, DiscoveryJobStatus
+    from app.models.video_models import Video, VideoSource, DiscoveryJob
+    from app.core.config import settings
+    from app.discovery.providers import register_all_providers
 
-    db = next(get_db())
+    db_generator = get_db()
+    db = next(db_generator)
     registry = get_registry()
+    job = None
 
     try:
+        # Celery workers are separate processes; they must register their own providers.
+        if not registry.get_all_providers():
+            register_all_providers(registry, config=settings.PROVIDER_CONFIG)
         # Create job record
         job = DiscoveryJob(
             job_type="discovery",
-            status=DiscoveryJobStatus.RUNNING,
+            status=DiscoveryJob.Status.RUNNING,
             provider_names=list(registry.get_all_providers().keys()),
         )
+        job.started_at = datetime.utcnow()
         db.add(job)
         db.commit()
 
@@ -54,14 +63,16 @@ def run_discovery_pipeline(self, category: str = None, limit: int = 50):
             results = await registry.discover_from_all(query=category, limit=limit)
 
             all_videos = []
+            videos_by_url = {}
             for provider_name, result in results.items():
                 if result.success:
                     for video in result.videos:
-                        video.source_metadata = video.source_metadata or {}
+                        video.source_metadata = dict(video.source_metadata or {})
                         video.source_metadata["provider"] = provider_name
-                    all_videos.extend(result.videos)
+                        all_videos.append(video)
+                        videos_by_url.setdefault(video.url.rstrip("/"), []).append((provider_name, video))
 
-            # Deduplicate
+            # Deduplicate display records while retaining every source sighting.
             unique_videos = registry.deduplicate_videos({p: [v for v in all_videos if v.source_metadata.get("provider") == p] for p in results.keys()})
 
             logger.info(f"Discovered {len(unique_videos)} unique videos")
@@ -90,22 +101,33 @@ def run_discovery_pipeline(self, category: str = None, limit: int = 50):
                     db.add(video)
                     db.flush()  # Get ID
 
-                    # Add source
-                    source = VideoSource(
-                        video_id=video.id,
-                        provider_name=video_info.source_metadata.get("provider", "unknown"),
-                        source_url=video_info.url,
-                        source_metadata=video_info.source_metadata,
-                        is_primary=True,
-                    )
-                    db.add(source)
-
                     new_videos.append(video)
+                else:
+                    video = existing
+                    # Refresh only source-provided values; never invent missing metrics.
+                    if video_info.view_count is not None:
+                        video.verified_view_count = video_info.view_count
+                    if video_info.like_count is not None:
+                        video.verified_like_count = video_info.like_count
+                    if video_info.comment_count is not None:
+                        video.verified_comment_count = video_info.comment_count
+
+                for source_index, (provider_name, source_video) in enumerate(videos_by_url.get(video_info.url.rstrip("/"), [])):
+                    exists = db.query(VideoSource).filter(
+                        VideoSource.video_id == video.id,
+                        VideoSource.provider_name == provider_name,
+                        VideoSource.source_url == video_info.url,
+                    ).first()
+                    if not exists:
+                        db.add(VideoSource(video_id=video.id, provider_name=provider_name,
+                            source_url=video_info.url, source_metadata=source_video.source_metadata,
+                            is_primary=(source_index == 0)))
 
             db.commit()
 
             # Update job
-            job.status = DiscoveryJobStatus.COMPLETED
+            job.status = DiscoveryJob.Status.COMPLETED
+            job.completed_at = datetime.utcnow()
             job.result_summary = {
                 "total_discovered": len(all_videos),
                 "unique_videos": len(unique_videos),
@@ -130,13 +152,18 @@ def run_discovery_pipeline(self, category: str = None, limit: int = 50):
         logger.error(f"Discovery pipeline failed: {e}")
         db.rollback()
         if job:
-            job.status = DiscoveryJobStatus.FAILED
+            job.status = DiscoveryJob.Status.FAILED
+            job.completed_at = datetime.utcnow()
             job.error_message = str(e)
             db.commit()
         raise self.retry(exc=e)
 
     finally:
         db.close()
+        try:
+            next(db_generator)
+        except StopIteration:
+            pass
 
 
 @celery_app.task(

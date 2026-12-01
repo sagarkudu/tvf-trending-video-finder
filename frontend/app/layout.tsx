@@ -1,7 +1,7 @@
 import './globals.css'
 import type { Metadata } from 'next'
 import Link from 'next/link'
-import { TrendingUp, Search, Home, Flame, Tags, Activity } from 'lucide-react'
+import { TrendingUp, Search, Home, Flame, Tags, Activity, Cable } from 'lucide-react'
 
 export const metadata: Metadata = { title: 'Viral Video Discovery', description: 'AI-powered discovery of trending videos from across the internet.' }
 const nav = [
@@ -9,6 +9,7 @@ const nav = [
   { href: '/trending', label: 'Trending', Icon: Flame },
   { href: '/categories', label: 'Categories', Icon: Tags },
   { href: '/insights', label: 'Insights', Icon: Activity },
+  { href: '/sources', label: 'Sources', Icon: Cable },
 ]
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return <html lang="en"><body><div className="site-shell">

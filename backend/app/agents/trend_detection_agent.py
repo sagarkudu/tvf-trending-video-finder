@@ -24,6 +24,7 @@ class ViralTrendDetectionAgent(BaseVideoAgent):
     """
 
     def __init__(self, config: Optional[Dict[str, Any]] = None):
+        config = config or {}
         super().__init__(
             name="ViralTrendDetection",
             description="Detects viral growth patterns and trending momentum in videos",

@@ -23,6 +23,7 @@ class QualityAssuranceAgent(BaseVideoAgent):
     """
 
     def __init__(self, config: Optional[Dict[str, Any]] = None):
+        config = config or {}
         super().__init__(
             name="QualityAssurance",
             description="Validates final video records and ensures quality standards",
