@@ -110,7 +110,9 @@ class Settings:
             "app_id": os.getenv("FACEBOOK_APP_ID", ""),
             "app_secret": os.getenv("FACEBOOK_APP_SECRET", ""),
             "page_id": os.getenv("FACEBOOK_PAGE_ID", ""),
-            "page_ids": [x.strip() for x in os.getenv("FACEBOOK_PAGE_IDS", os.getenv("FACEBOOK_PAGE_ID", "")).split(",") if x.strip()],
+            "page_ids": [x.strip() for x in os.getenv("FACEBOOK_PUBLIC_PAGE_IDS", os.getenv("FACEBOOK_PAGE_IDS", "")).split(",") if x.strip()],
+            "public_page_ids": [x.strip() for x in os.getenv("FACEBOOK_PUBLIC_PAGE_IDS", "").split(",") if x.strip()],
+            "own_page_ids": [x.strip() for x in os.getenv("FACEBOOK_OWN_PAGE_IDS", os.getenv("FACEBOOK_PAGE_ID", "")).split(",") if x.strip()],
             "graph_api_version": os.getenv("META_GRAPH_API_VERSION", "v27.0"),
             "watched_pages": [
                 "TED", "NationalGeographic", "NASA", "Discovery",

@@ -93,7 +93,7 @@ The provider searches recent media for configured hashtags. It does not scrape I
 2. Add the relevant Facebook Login / Graph API product and configure Page access.
 3. Obtain a Page access token for each Page the app is allowed to read.
 4. Grant and obtain the required permissions (`pages_read_engagement`, `pages_read_user_content`, and any additional access required by your app mode and Page role).
-5. Set `FACEBOOK_ACCESS_TOKEN` and `FACEBOOK_PAGE_IDS` (comma-separated Page IDs).
+5. Set `FACEBOOK_ACCESS_TOKEN` and `FACEBOOK_PUBLIC_PAGE_IDS` (comma-separated approved third-party Page IDs). Keep owned Pages in `FACEBOOK_PAGE_ID` or `FACEBOOK_OWN_PAGE_IDS`; they are excluded from public discovery.
 6. If reading Pages you do not own/manage, obtain Page Public Content Access where eligible.
 
 The provider reads video attachments from configured Page feeds. The person requesting the token must have an eligible Page task and the `pages_read_engagement` and `pages_read_user_content` permissions; reading Page video posts requires Page admin access. If you do not manage a Page, Page Public Content Access is required where approved. Meta also documents a maximum of 100 feed posts per request and approximately 600 ranked published posts per year. It is not a global Facebook video search provider. The current Graph API explicitly says the Page Video Reels edge cannot be read, so Facebook Reels are not supported by this integration. See [Page Feed requirements and limitations](https://developers.facebook.com/docs/graph-api/reference/page/feed/) and [Page Video Reels](https://developers.facebook.com/docs/graph-api/reference/page/video_reels/).
@@ -188,3 +188,9 @@ The repository contains the implementation and backend test suite, but external 
 ## Configure live platform credentials
 
 See [PLATFORM_SETUP.md](PLATFORM_SETUP.md) for the official Google/Meta setup steps, exact token types, required permissions, environment variables, and live connection tests. Keep `.env` local; it is intentionally excluded from distributable ZIP files.
+
+### Facebook third-party Page configuration
+
+This project runs Facebook in **third-party Page discovery mode**. Set `FACEBOOK_ACCESS_TOKEN` and `FACEBOOK_PUBLIC_PAGE_IDS` to comma-separated third-party Page IDs that the Meta app is approved and authorized to read. Keep owned Page IDs in `FACEBOOK_PAGE_ID` or `FACEBOOK_OWN_PAGE_IDS`; the provider always removes those IDs from the public target list. `FACEBOOK_PAGE_IDS` remains supported as a legacy target variable, with the same owned-Page exclusion.
+
+The Sources page distinguishes `credentials_missing`, `no_public_targets`, `configured`, `permission_error`, `auth_error`, `target_error`, `connection_error`, and `no_results`. A configured token without any eligible third-party Page IDs is reported as `no_public_targets`, not as missing credentials. After a live discovery attempt, Meta Graph API error codes and a token-safe diagnostic message are exposed in provider status. Third-party Page content requires Meta Page Public Content Access approval where applicable. The Graph API does not provide a global Facebook trending feed, and this integration cannot bypass Meta app review or permissions.

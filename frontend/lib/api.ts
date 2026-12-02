@@ -43,6 +43,15 @@ export interface ProviderStatus {
   connection_state?: string
   required_configuration?: string | null
   error_count: number
+  target_count?: number
+  excluded_own_page_count?: number
+  discovery_scope?: string
+  video_discovery_method?: string
+  reels_discovery_supported?: boolean
+  limitation?: string
+  last_error_code?: number | null
+  last_error_type?: string | null
+  last_error_message?: string | null
 }
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000').replace(/\/$/, '')

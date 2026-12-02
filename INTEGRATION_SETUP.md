@@ -10,7 +10,10 @@
 | `INSTAGRAM_USER_ID` | Instagram | Yes |
 | `INSTAGRAM_HASHTAGS` | Instagram | No; defaults to `viral,trending,reels` |
 | `FACEBOOK_ACCESS_TOKEN` | Facebook | Yes |
-| `FACEBOOK_PAGE_IDS` | Facebook | Yes |
+| `FACEBOOK_PUBLIC_PAGE_IDS` | Facebook | Yes for third-party public Page discovery |
+| `FACEBOOK_OWN_PAGE_IDS` | Facebook | No; owned Pages to exclude |
+| `FACEBOOK_PAGE_ID` | Facebook | No; legacy own Page ID, excluded from public discovery |
+| `FACEBOOK_PAGE_IDS` | Facebook | Legacy third-party target list; owned Page IDs are filtered out |
 | `META_GRAPH_API_VERSION` | Instagram/Facebook | No; defaults to `v27.0` |
 | `OPENAI_API_KEY` | AI insights | No |
 | `OPENAI_INSIGHTS_MODEL` | AI insights | No; defaults to `gpt-4o-mini` |

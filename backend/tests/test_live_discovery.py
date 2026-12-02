@@ -196,3 +196,31 @@ def test_discovery_accepts_platform_video_urls_only():
     assert _is_verified_video_candidate(youtube) is True
     assert _is_verified_video_candidate(instagram) is True
     assert _is_verified_video_candidate(facebook) is True
+
+
+def test_facebook_provider_excludes_owned_page_and_uses_public_targets(monkeypatch):
+    from app.discovery.providers.facebook_provider import FacebookProvider
+
+    monkeypatch.setenv("FACEBOOK_ACCESS_TOKEN", "test-token")
+    monkeypatch.setenv("FACEBOOK_PAGE_ID", "owned-1")
+    monkeypatch.setenv("FACEBOOK_OWN_PAGE_IDS", "owned-2")
+    monkeypatch.setenv("FACEBOOK_PUBLIC_PAGE_IDS", "owned-1,public-1,public-2")
+
+    provider = FacebookProvider({})
+    assert provider.page_ids == ["public-1", "public-2"]
+    assert provider.excluded_own_page_ids == ["owned-1"]
+
+
+def test_facebook_provider_explains_missing_public_targets(monkeypatch):
+    import asyncio
+    from app.discovery.providers.facebook_provider import FacebookProvider
+
+    monkeypatch.setenv("FACEBOOK_ACCESS_TOKEN", "test-token")
+    monkeypatch.setenv("FACEBOOK_PAGE_ID", "owned-1")
+    monkeypatch.setenv("FACEBOOK_PUBLIC_PAGE_IDS", "")
+    monkeypatch.setenv("FACEBOOK_PAGE_IDS", "")
+
+    result = asyncio.run(FacebookProvider({}).discover_videos(limit=3))
+    assert result.success is False
+    assert "FACEBOOK_PUBLIC_PAGE_IDS" in result.error_message
+    assert "own Page is intentionally excluded" in result.error_message

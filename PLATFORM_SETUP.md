@@ -57,28 +57,26 @@ Meta references:
 
 ## Facebook Page video discovery
 
-This provider reads video attachments from the feed of Pages your app is authorized to access.
-It is **not** global Facebook keyword/video search.
+This project is configured for **third-party Page discovery only**. It reads eligible video attachments from each configured Page's `/feed` edge. It is **not** global Facebook keyword/video search.
 
 Prerequisites:
-- A Facebook Page that you manage (for example, you have a Page task such as MANAGE or CREATE_CONTENT).
-- A Meta app and a Page Access Token for that Page.
-- Permissions: `pages_read_engagement` and `pages_read_user_content`.
-- `pages_show_list` is commonly used to list Pages and obtain their Page IDs/tokens.
-- For Pages you do not manage, Meta's Page Public Content Access feature is required.
+- A Meta app and a token accepted for the approved Page feed access flow.
+- For third-party public Pages, Page Public Content Access approval (where required) and the access level/permissions Meta grants to the app.
+- For Page-owned data, the token holder must have the relevant Page task and permissions. Meta documents additional restrictions for video-post reads.
 
 Set:
 
 ```env
-FACEBOOK_ACCESS_TOKEN=your_page_access_token
-FACEBOOK_PAGE_ID=numeric_facebook_page_id
-# Optional additional authorized Page IDs:
-FACEBOOK_PAGE_IDS=page_id_1,page_id_2
+FACEBOOK_ACCESS_TOKEN=meta_access_token_with_approved_access
+# Comma-separated third-party Page IDs approved for this app:
+FACEBOOK_PUBLIC_PAGE_IDS=third_party_page_id_1,third_party_page_id_2
+# Your own Page IDs are excluded from public discovery:
+FACEBOOK_PAGE_ID=your_own_page_id
+FACEBOOK_OWN_PAGE_IDS=your_own_page_id
 META_GRAPH_API_VERSION=v27.0
 ```
 
-Use a Page Access Token for the configured Page. The person granting access must have the required
-Page task. Meta may require App Review / Advanced Access before users outside app roles can connect.
+The provider filters every ID found in `FACEBOOK_PAGE_ID` or `FACEBOOK_OWN_PAGE_IDS` out of the public target list. `FACEBOOK_PAGE_IDS` is retained only as a legacy alias for the third-party target list. The Page `/videos` edge is not used for reading; video attachments are collected from `/feed`. Meta's Page VideoReels edge is not readable, so this integration cannot enumerate Reels. App Review / Advanced Access may be required before public third-party Page content is returned.
 
 Meta references:
 - https://developers.facebook.com/docs/graph-api/reference/page/feed/
