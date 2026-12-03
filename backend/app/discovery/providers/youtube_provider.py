@@ -29,7 +29,8 @@ class YouTubeProvider(VideoProvider):
         config = config or {}
         super().__init__(config)
         self.api_key = config.get("api_key") or os.getenv("YOUTUBE_API_KEY")
-        self.timeout = config.get("timeout", 30) if config else 30
+        self.timeout = config.get("timeout", 12) if config else 12
+        self.request_timeout_seconds = 14
         self.max_results = config.get("max_results", 20) if config else 20
         self.region_code = config.get("region_code", "US") if config else "US"
 
@@ -92,9 +93,16 @@ class YouTubeProvider(VideoProvider):
                     )
                     response.raise_for_status()
                     ids = [item.get("id", {}).get("videoId") for item in response.json().get("items", [])]
-                    videos = await self._fetch_video_details(client, [video_id for video_id in ids if video_id])
+                    regular_videos = await self._fetch_video_details(client, [video_id for video_id in ids if video_id])
+                    # Shorts are a distinct discovery pass: the videos.list mostPopular
+                    # endpoint does not reliably surface them, and search.list returns
+                    # watch IDs which must be classified after duration lookup.
+                    short_videos = await self._fetch_shorts(client, limit, query=query)
+                    videos = self._mix_regular_and_shorts(regular_videos, short_videos, limit)
                 else:
-                    videos = await self._fetch_most_popular(client, limit)
+                    regular_videos = await self._fetch_most_popular(client, limit)
+                    short_videos = await self._fetch_shorts(client, limit)
+                    videos = self._mix_regular_and_shorts(regular_videos, short_videos, limit)
         except httpx.HTTPStatusError as exc:
             logger.error("YouTube API returned %s: %s", exc.response.status_code, exc.response.text[:500])
             return ProviderResult(success=False, provider_name=self.provider_name,
@@ -108,6 +116,18 @@ class YouTubeProvider(VideoProvider):
         return ProviderResult(success=bool(final_videos), provider_name=self.provider_name,
                               videos=final_videos, total_found=len(final_videos),
                               error_message=None if final_videos else "YouTube returned no matching videos.")
+
+    def _mix_regular_and_shorts(
+        self, regular_videos: List[VideoInfo], short_videos: List[VideoInfo], limit: int
+    ) -> List[VideoInfo]:
+        """Keep Shorts visible in the shared feed without starving regular videos."""
+        short_quota = (limit + 1) // 2
+        regular_quota = limit // 2
+        selected = short_videos[:short_quota] + regular_videos[:regular_quota]
+        if len(selected) < limit:
+            selected.extend(short_videos[short_quota:])
+            selected.extend(regular_videos[regular_quota:])
+        return self._deduplicate_videos(selected)[:limit]
 
     async def _fetch_most_popular(self, client: httpx.AsyncClient, limit: int) -> List[VideoInfo]:
         """Fetch most popular/trending videos."""
@@ -139,6 +159,53 @@ class YouTubeProvider(VideoProvider):
             logger.error(f"Failed to fetch most popular: {e}")
 
         return videos
+
+    async def _fetch_shorts(
+        self, client: httpx.AsyncClient, limit: int, query: Optional[str] = None
+    ) -> List[VideoInfo]:
+        """Discover YouTube Shorts separately from the standard trending chart.
+
+        YouTube Data API does not expose a dedicated Shorts endpoint or an
+        orientation flag. Search is constrained to short-form videos and the
+        returned duration is checked against the current 3-minute Shorts limit.
+        """
+        search_term = f"{query.strip()} shorts" if query and query.strip() else "YouTube Shorts trending viral"
+        try:
+            response = await client.get(
+                f"{self.BASE_URL}/search",
+                params={
+                    "part": "snippet", "q": search_term, "type": "video",
+                    "videoDuration": "short", "order": "viewCount",
+                    "regionCode": self.region_code, "maxResults": min(limit, 50),
+                    "key": self.api_key,
+                },
+            )
+            response.raise_for_status()
+            ids = [item.get("id", {}).get("videoId") for item in response.json().get("items", [])]
+            details = await self._fetch_video_details(client, [value for value in ids if value])
+            shorts = []
+            for video in details:
+                # The API's "short" bucket is up to 4 minutes; current Shorts
+                # eligibility is at most 3 minutes. Exclude longer videos.
+                if video.duration is None or video.duration > 180:
+                    continue
+                video_id = (video.source_metadata or {}).get("video_id")
+                if not video_id:
+                    continue
+                video.url = f"https://www.youtube.com/shorts/{video_id}"
+                video.source_metadata.update({
+                    "content_type": "short", "media_type": "SHORT",
+                    "is_short": True, "shorts_discovery": "youtube_data_api_search",
+                })
+                video.tags = list(dict.fromkeys((video.tags or []) + ["shorts", "youtube-shorts"]))
+                shorts.append(video)
+            return shorts
+        except httpx.HTTPStatusError as exc:
+            logger.warning("YouTube Shorts search failed (%s): %s", exc.response.status_code, exc.response.text[:300])
+            return []
+        except Exception as exc:
+            logger.warning("YouTube Shorts discovery failed: %s", exc)
+            return []
 
     async def _search_by_queries(self, client: httpx.AsyncClient, limit: int) -> List[VideoInfo]:
         """Search videos by trending queries."""
@@ -352,16 +419,19 @@ class YouTubeProvider(VideoProvider):
 
     def _deduplicate_videos(self, videos: List[VideoInfo]) -> List[VideoInfo]:
         """Remove duplicate videos based on YouTube video ID."""
-        seen = set()
+        positions = {}
         unique = []
         for video in videos:
             video_id = video.source_metadata.get("video_id") if video.source_metadata else None
-            if video_id and video_id not in seen:
-                seen.add(video_id)
+            key = video_id or video.url
+            if key not in positions:
+                positions[key] = len(unique)
                 unique.append(video)
-            elif video.url not in seen:
-                seen.add(video.url)
-                unique.append(video)
+                continue
+            # If the same ID appears in both the popular chart and Shorts search,
+            # preserve the Shorts permalink and its explicit content classification.
+            if (video.source_metadata or {}).get("is_short"):
+                unique[positions[key]] = video
         return unique
 
     async def fetch_video_metadata(self, video_url: str) -> Optional[VideoInfo]:

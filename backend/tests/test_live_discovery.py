@@ -265,3 +265,71 @@ def test_trending_prefers_persisted_database_without_calling_providers():
     finally:
         registry.get_active_providers = original_providers
         db.close()
+
+
+def test_refreshed_reel_is_persisted_and_available_on_next_database_read():
+    import asyncio
+    from app.discovery.base.provider import VideoProvider, ProviderResult
+    from app.discovery.providers.registry import get_registry
+    from app.services.discovery_service import discover_live
+
+    class ReelProvider(VideoProvider):
+        @property
+        def provider_name(self): return "test_reel_persistence"
+        @property
+        def display_name(self): return "Test Reel Persistence"
+        async def discover_videos(self, query=None, limit=10):
+            return ProviderResult(success=True, provider_name=self.provider_name, videos=[
+                VideoInfo(
+                    title="Persisted Reel", url="https://www.instagram.com/reel/persisted-1/",
+                    platform="instagram", published_at=datetime(2022, 1, 1, tzinfo=timezone.utc),
+                    source_metadata={"provider": self.provider_name, "media_product_type": "REELS",
+                                     "discovery_method": "public_search_index"},
+                )
+            ])
+        async def fetch_video_metadata(self, video_url): return None
+        async def validate_video(self, video_url): return True
+
+    db = make_session()
+    registry = get_registry()
+    provider = ReelProvider({})
+    registry.register_provider(provider.provider_name, provider)
+    try:
+        refreshed = asyncio.run(discover_live(None, 50, db, [provider.provider_name],
+                                              force_refresh=True, prefer_database=True))
+        assert refreshed["persistence"]["success"] is True
+        assert refreshed["persistence"]["saved_count"] == 1
+        assert any(v["original_url"].endswith("persisted-1/") for v in refreshed["videos"])
+
+        # Simulate navigating away and back: a new normal request must load the
+        # same record and its Reel metadata from PostgreSQL without calling providers.
+        original = registry.get_active_providers
+        registry.get_active_providers = lambda: (_ for _ in ()).throw(
+            AssertionError("database feed should not call providers")
+        )
+        try:
+            reopened = asyncio.run(discover_live(None, 50, db, prefer_database=True))
+        finally:
+            registry.get_active_providers = original
+        reel = next(v for v in reopened["videos"] if v["original_url"].endswith("persisted-1/"))
+        assert reel["source_metadata"]["media_product_type"] == "REELS"
+    finally:
+        registry.unregister_provider(provider.provider_name)
+        db.close()
+
+
+def test_persist_video_updates_existing_source_media_type_metadata():
+    db = make_session()
+    try:
+        first = VideoInfo(title="Short", url="https://www.youtube.com/shorts/abc", platform="youtube",
+                          source_metadata={"provider": "youtube", "media_type": "SHORTS"})
+        row = persist_video(db, first)
+        db.commit()
+        updated = VideoInfo(title="Short", url="https://www.youtube.com/shorts/abc", platform="youtube",
+                            source_metadata={"provider": "youtube", "media_type": "SHORTS", "is_short": True})
+        persist_video(db, updated)
+        db.commit()
+        source = db.query(VideoSource).filter_by(video_id=row.id, provider_name="youtube").one()
+        assert source.source_metadata["is_short"] is True
+    finally:
+        db.close()

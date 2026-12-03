@@ -35,7 +35,8 @@ class InstagramIndexedSearchProvider(SearchEngineProvider):
     def __init__(self, config: Optional[Dict[str, Any]] = None):
         super().__init__(config or {})
         config = config or {}
-        self.timeout = config.get("timeout", 25)
+        self.timeout = config.get("timeout", 7)
+        self.request_timeout_seconds = 9
         self.max_results = config.get("max_results", 30)
         self.base_url = config.get("base_url", "https://html.duckduckgo.com/html/")
         # Indexed search is disabled by default due to DDG blocking bot requests
@@ -189,12 +190,10 @@ class InstagramIndexedSearchProvider(SearchEngineProvider):
                 return False
             return False
 
-        # Try queries with different user agents
-        for ua in self.USER_AGENTS:
-            for search_query in queries:
-                if await fetch_query(search_query, ua):
-                    break
-            if videos:
+        # Bounded one-pass search; do not retry all patterns with all user agents.
+        for search_query, ua in zip(queries, self.USER_AGENTS):
+            await fetch_query(search_query, ua)
+            if len(videos) >= limit:
                 break
 
         return ProviderResult(

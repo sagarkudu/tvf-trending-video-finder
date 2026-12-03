@@ -27,7 +27,8 @@ class SearchEngineProvider(VideoProvider):
     def __init__(self, config: Optional[Dict[str, Any]] = None):
         super().__init__(config)
         self.base_url = "https://html.duckduckgo.com/html/"
-        self.timeout = config.get("timeout", 30) if config else 30
+        self.timeout = config.get("timeout", 8) if config else 8
+        self.request_timeout_seconds = 9
         self.max_results = config.get("max_results", 20) if config else 20
         self.search_queries = config.get("search_queries", [
             "trending viral videos",
@@ -343,7 +344,8 @@ class BingSearchProvider(VideoProvider):
         super().__init__(config)
         self.api_key = config.get("bing_api_key") if config else None
         self.base_url = "https://api.bing.microsoft.com/v7.0/videos/search"
-        self.timeout = config.get("timeout", 30) if config else 30
+        self.timeout = config.get("timeout", 8) if config else 8
+        self.request_timeout_seconds = 9
 
     @property
     def provider_name(self) -> str:

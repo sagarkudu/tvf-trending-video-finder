@@ -7,6 +7,7 @@ import { CategoryFilter } from "@/components/CategoryFilter";
 import { ContentTypeFilter } from "@/components/ContentTypeFilter";
 import { api, Video, AIInsight, ProviderStatus } from "@/lib/api";
 import Link from "next/link";
+import { filterByContentType } from "@/lib/content-type";
 
 export default function HomePage() {
   const [videos, setVideos] = useState<Video[]>([]);
@@ -29,8 +30,11 @@ export default function HomePage() {
   const load = async (forceRefresh = false) => {
     setLoading(true); setError("");
     try {
-      const [feed, cats, insightRows, providerRows] = await Promise.all([api.getTrending(30, forceRefresh), api.getCategories(), api.getInsights(), api.getSources()]);
+      const [feed, cats, insightRows, providerRows] = await Promise.all([api.getTrending(50, forceRefresh), api.getCategories(), api.getInsights(), api.getSources()]);
       setVideos(feed.videos || []); setCategories(cats || []); setInsights(insightRows || []); setSources(providerRows || {});
+      if (feed.persistence && !feed.persistence.success) {
+        setError(`Discovery results could not be saved to the database: ${feed.persistence.error || "unknown database error"}. Showing previously saved results`);
+      }
     } catch (e) { setError(e instanceof Error ? e.message : "Unable to load live discovery data"); }
     finally { setLoading(false); }
   };
@@ -41,25 +45,14 @@ export default function HomePage() {
     if (category !== "all") {
       result = result.filter(v => v.category === category);
     }
-    if (contentType !== "all") {
-      result = result.filter(v => {
-        const metadata = v.source_metadata || {};
-        const mediaType = (metadata.media_type || metadata.media_product_type || "").toString().toUpperCase();
-        const url = v.original_url.toLowerCase();
-
-        if (contentType === "reels") {
-          return mediaType === "REELS" || mediaType === "REEL" ||
-                 url.includes("/reel/") || url.includes("/reels/") || url.includes("fb.watch/");
-        }
-        if (contentType === "videos") {
-          return mediaType === "VIDEO" ||
-                 url.includes("/watch") || url.includes("/videos/") || url.includes("/tv/");
-        }
-        return true;
-      });
-    }
+    result = filterByContentType(result, contentType);
     return result;
   }, [videos, category, contentType]);
+
+  // Home and Trending read the same persisted 50-item window. Apply the selected
+  // content filter before limiting the Home preview so Reels are not hidden
+  // merely because they fall outside the first 30 unfiltered rows.
+  const previewVideos = useMemo(() => filteredVideos.slice(0, 30), [filteredVideos]);
 
   const providerList = Object.entries(sources);
   const configuredCount = providerList.filter(([, source]) => source.configured).length;
@@ -77,8 +70,8 @@ export default function HomePage() {
       </div>
       <div className="hero-panel">
         <div className="hero-panel-top"><span className="live-indicator"/> DISCOVERY OVERVIEW <span className="hero-panel-label">LIVE</span></div>
-        <div className="hero-panel-metric"><span>Videos discovered</span><strong>{loading ? "—" : filteredVideos.length.toLocaleString()}</strong></div>
-        <div className="hero-panel-track"><span style={{width: `${Math.min(filteredVideos.length * 3, 100)}%`}}/></div>
+        <div className="hero-panel-metric"><span>Videos in preview</span><strong>{loading ? "—" : previewVideos.length.toLocaleString()}</strong></div>
+        <div className="hero-panel-track"><span style={{width: `${Math.min(previewVideos.length * 3, 100)}%`}}/></div>
         <div className="hero-panel-grid">
           <div><strong>{loading ? "—" : configuredCount}</strong><span>Configured sources</span></div>
           <div><strong>{loading ? "—" : insights.length}</strong><span>AI insights</span></div>
@@ -88,8 +81,8 @@ export default function HomePage() {
     </section>
 
     <section className="dashboard-stats">
-      <Stat Icon={Play} value={String(filteredVideos.length)} label="Videos discovered" />
-      <Stat Icon={Zap} value={String(filteredVideos.filter(v => (v.viral_score || 0) >= 70).length)} label="High-signal videos" />
+      <Stat Icon={Play} value={String(previewVideos.length)} label="Preview videos" />
+      <Stat Icon={Zap} value={String(previewVideos.filter(v => (v.viral_score || 0) >= 70).length)} label="High-signal videos" />
       <Stat Icon={Cable} value={`${configuredCount}/${providerList.length || 0}`} label="Sources configured" />
       <Stat Icon={Activity} value={String(insights.length)} label="Stored insights" />
     </section>
@@ -98,7 +91,7 @@ export default function HomePage() {
       <div>
         <div className="section-kicker">Discovery feed</div>
         <h2>Trending right now</h2>
-        <p>Saved results from your configured providers · Refresh to fetch new content</p>
+        <p>Latest 30 saved results · Trending shows up to 50 results from the same discovery store</p>
       </div>
       <div className="heading-actions">
         <button className="secondary-button" onClick={() => void load(true)} disabled={loading}>
@@ -111,7 +104,7 @@ export default function HomePage() {
     {loading ? <div className="empty-state">Fetching live video data…</div> : <>
       {categories.length > 0 && <CategoryFilter categories={["all", ...categories]} selected={category} onSelect={setCategory} />}
       <ContentTypeFilter selected={contentType} onSelect={setContentType} />
-      <VideoGallery videos={filteredVideos} autoPlay={false} cardsToShow={{ desktop: 3, tablet: 2, mobile: 1 }} />
+      <VideoGallery videos={previewVideos} autoPlay={false} cardsToShow={{ desktop: 3, tablet: 2, mobile: 1 }} />
     </>}
 
     <div className="section-heading"><div><div className="section-kicker">Connected platforms</div><h2>Discovery sources</h2><p>See which integrations are ready and what access they support</p></div><Link href="/sources" className="text-link">Manage sources <ArrowRight size={14}/></Link></div>

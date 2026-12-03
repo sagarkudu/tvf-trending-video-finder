@@ -1,6 +1,7 @@
 "use client"
 import { motion } from "framer-motion"
 import { Play, ExternalLink, CheckCircle, Eye, TrendingUp, CalendarDays, Film, Clapperboard } from "lucide-react"
+import { getContentType, formatCompactCount } from "@/lib/content-type"
 
 interface Video {
   id: number | null
@@ -20,20 +21,6 @@ interface Video {
   source_metadata?: Record<string, unknown>
 }
 
-function getContentType(video: Video): "reel" | "video" | "unknown" {
-  // Check source_metadata for explicit content type
-  const metadata = video.source_metadata || {}
-  const mediaType = (metadata.media_type || metadata.media_product_type || "").toString().toUpperCase()
-  if (mediaType === "REELS" || mediaType === "REEL") return "reel"
-  if (mediaType === "VIDEO") return "video"
-
-  // Infer from URL patterns
-  const url = video.original_url.toLowerCase()
-  if (url.includes("/reel/") || url.includes("/reels/") || url.includes("fb.watch/")) return "reel"
-  if (url.includes("/watch") || url.includes("/videos/") || url.includes("/tv/")) return "video"
-
-  return "unknown"
-}
 
 function ContentTypeBadge({ video }: { video: Video }) {
   const type = getContentType(video)
@@ -48,7 +35,7 @@ function ContentTypeBadge({ video }: { video: Video }) {
 }
 
 export function VideoCard({ video, index }: { video: Video; index: number; isVisible?: boolean }) {
-  const views = (n: number | null) => n === null || n === undefined ? "Not available" : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}K` : String(n)
+  const views = (n: number | null) => formatCompactCount(n)
   const published = video.published_at ? new Date(video.published_at) : null
   const dateLabel = published && !Number.isNaN(published.getTime()) ? published.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : null
   return (

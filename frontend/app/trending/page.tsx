@@ -5,6 +5,7 @@ import { CategoryFilter } from "@/components/CategoryFilter";
 import { ContentTypeFilter } from "@/components/ContentTypeFilter";
 import { api, Video } from "@/lib/api";
 import { RefreshCw } from "lucide-react";
+import { filterByContentType, formatCompactCount } from "@/lib/content-type";
 
 export default function TrendingPage() {
   const [videos, setVideos] = useState<Video[]>([]);
@@ -21,6 +22,9 @@ export default function TrendingPage() {
       const [feed, cats] = await Promise.all([api.getTrending(50, forceRefresh), api.getCategories()]);
       setVideos(feed.videos || []);
       setCategories(cats || []);
+      if (feed.persistence && !feed.persistence.success) {
+        setError(`Discovery results could not be saved to the database: ${feed.persistence.error || "unknown database error"}. Showing previously saved results`);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not fetch live videos");
     } finally {
@@ -35,25 +39,7 @@ export default function TrendingPage() {
     if (category !== "all") {
       result = result.filter(v => v.category === category);
     }
-    if (contentType !== "all") {
-      result = result.filter(v => {
-        const metadata = v.source_metadata || {};
-        const mediaType = (metadata.media_type || metadata.media_product_type || "").toString().toUpperCase();
-        const url = v.original_url.toLowerCase();
-
-        if (contentType === "reels") {
-          return mediaType === "REELS" || mediaType === "REEL" || mediaType === "SHORT" ||
-                 metadata.content_type === "reel" || metadata.content_type === "short" ||
-                 url.includes("/reel/") || url.includes("/reels/") || url.includes("/shorts/") || url.includes("fb.watch/");
-        }
-        if (contentType === "videos") {
-          return mediaType === "VIDEO" || mediaType === "VIDEO_POST" || mediaType === "VIDEO_PIN" ||
-                 ["youtube","instagram","facebook","x","twitter","reddit","dailymotion","vimeo","pinterest","linkedin"].includes((v.source_platform||"").toLowerCase()) ||
-                 url.includes("/watch") || url.includes("/videos/") || url.includes("/tv/") || url.includes("/status/") || url.includes("/pin/");
-        }
-        return true;
-      });
-    }
+    result = filterByContentType(result, contentType);
     return result;
   }, [videos, category, contentType]);
 
@@ -75,7 +61,7 @@ export default function TrendingPage() {
       <ContentTypeFilter selected={contentType} onSelect={setContentType} />
       <div className="stats-summary">
         <div className="stat-item"><span className="stat-value">{filtered.length}</span><span className="stat-label">Videos returned</span></div>
-        <div className="stat-item"><span className="stat-value">{totalViews.toLocaleString()}</span><span className="stat-label">Known views</span></div>
+        <div className="stat-item"><span className="stat-value">{formatCompactCount(totalViews)}</span><span className="stat-label">Known views</span></div>
         <div className="stat-item"><span className="stat-value">{filtered.filter(v => v.verification_confidence >= 0.75).length}</span><span className="stat-label">Source-backed</span></div>
       </div>
       {error && <div className="empty-state" role="alert">{error}</div>}

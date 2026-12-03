@@ -8,7 +8,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 from app.discovery.providers.registry import get_registry
 from app.models.video_models import Video, VideoSource
-from app.discovery.base.provider import track_provider_health
+from app.discovery.base.provider import track_provider_health, ProviderResult
 from app.services.scoring import calculate_video_score
 
 logger = logging.getLogger(__name__)
@@ -164,6 +164,9 @@ def persist_video(db: Session, item):
                 continue
             if value is not None:
                 setattr(row, key, value)
+        # Mark this record as recently discovered even if its source publish date
+        # is old and even if the provider returned no changed descriptive fields.
+        row.updated_at = datetime.utcnow()
     db.flush()
     metadata = item.source_metadata or {}
     source_records = metadata.get("source_records") or [{
@@ -177,10 +180,16 @@ def persist_video(db: Session, item):
             VideoSource.provider_name == provider_name,
             VideoSource.source_url == url,
         ).first()
+        source_payload = source.get("source_metadata") or metadata
         if not source_exists:
             db.add(VideoSource(video_id=row.id, provider_name=provider_name, source_url=url,
-                source_metadata=source.get("source_metadata") or metadata,
+                source_metadata=source_payload,
                 is_primary=(provider_name == (metadata.get("provider") or item.platform))))
+        else:
+            # Refresh provider metadata as well as the video row. Media-type fields
+            # (REELS/SHORTS/VIDEO) must survive a DB round-trip and may change over time.
+            source_exists.source_metadata = source_payload
+            source_exists.is_primary = provider_name == (metadata.get("provider") or item.platform)
     db.flush()
     return row
 
@@ -251,7 +260,10 @@ async def discover_live(
     if prefer_database and db is not None and not force_refresh and not query and not provider_names:
         cached_rows = (
             db.query(Video)
-            .order_by(Video.published_at.desc().nullslast(), Video.updated_at.desc())
+            # Recently fetched/refreshed records must remain visible even when their
+            # original publish date is old or missing. updated_at is our durable
+            # discovery recency signal; published_at is only a secondary sort.
+            .order_by(Video.updated_at.desc(), Video.published_at.desc().nullslast(), Video.id.desc())
             .limit(limit)
             .all()
         )
@@ -264,6 +276,7 @@ async def discover_live(
                 "query": None,
                 "generated_at": newest.isoformat() if newest else datetime.utcnow().isoformat(),
                 "cache_status": "database",
+                "persistence": {"enabled": True, "success": True, "saved_count": len(cached_rows), "error": None},
                 "last_fetched_at": newest.isoformat() if newest else None,
             }
 
@@ -288,7 +301,19 @@ async def discover_live(
     import asyncio
     async def run(provider):
         try:
-            result = await provider.discover_videos(query=query, limit=limit)
+            # Bound each external integration independently. A slow search index must
+            # never hold the entire discovery/search request open.
+            try:
+                result = await asyncio.wait_for(
+                    provider.discover_videos(query=query, limit=limit),
+                    timeout=float(getattr(provider, "request_timeout_seconds", 9)),
+                )
+            except asyncio.TimeoutError:
+                message = "Provider timed out after 9 seconds"
+                track_provider_health(provider, False, message)
+                return provider.provider_name, ProviderResult(
+                    success=False, provider_name=provider.provider_name, error_message=message
+                )
             track_provider_health(provider, result.success, result.error_message)
             return provider.provider_name, result
         except Exception as exc:
@@ -340,23 +365,49 @@ async def discover_live(
         if len(items) >= limit:
             break
     db_ids = {}
+    persistence = {"enabled": db is not None, "success": db is None or not items, "saved_count": 0, "error": None}
     if db is not None and items:
         try:
             for item in items:
                 row = persist_video(db, item)
                 if row:
                     db_ids[item.url] = row.id
+                    persistence["saved_count"] += 1
             db.commit()
-        except Exception:
+            persistence["success"] = True
+        except Exception as exc:
             db.rollback()
-            logger.exception("Could not persist discovery results; returning live provider results")
-    output = [video_to_api(item, db_ids.get(item.url)) for item in items]
-    # Sort only on real available metrics; unknown metrics remain unknown.
-    output.sort(key=lambda v: (v["verified_view_count"] is not None, v["verified_view_count"] or 0,
-                               v["published_at"] or ""), reverse=True)
+            persistence["success"] = False
+            persistence["error"] = str(exc)[:500]
+            logger.exception("Could not persist discovery results")
+
+    # PostgreSQL is the source of truth. After a successful refresh, return the
+    # same DB-backed feed that Home/Trending will read on the next navigation,
+    # rather than a transient provider-only response.
+    if db is not None:
+        # Even when every provider fails or returns zero results, keep the durable
+        # feed visible. A failed refresh must never replace a populated DB feed
+        # with an empty transient response.
+        persisted_rows = (
+            db.query(Video)
+            .order_by(Video.updated_at.desc(), Video.published_at.desc().nullslast(), Video.id.desc())
+            .limit(limit)
+            .all()
+        )
+        output = [_database_video_to_api(row) for row in persisted_rows]
+        if persistence["success"]:
+            cache_status = "database_refreshed" if force_refresh and items else "database"
+        else:
+            cache_status = "database_fallback_after_persistence_error"
+    else:
+        output = [video_to_api(item, db_ids.get(item.url)) for item in items]
+        output.sort(key=lambda v: (v["verified_view_count"] is not None, v["verified_view_count"] or 0,
+                                   v["published_at"] or ""), reverse=True)
+        cache_status = "refreshed_unpersisted" if force_refresh and db is not None else ("refreshed" if force_refresh else "live")
+
     result = {"videos": output, "count": len(output), "source_results": source_results,
             "query": query, "generated_at": datetime.utcnow().isoformat(),
-            "cache_status": "refreshed" if force_refresh else "live"}
+            "cache_status": cache_status, "persistence": persistence}
 
     # Cache the result
     if cache and hasattr(cache, 'is_available') and cache.is_available:

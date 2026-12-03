@@ -46,9 +46,10 @@ export default function SearchPage() {
       const url = v.original_url.toLowerCase();
 
       if (contentType === "reels") {
-        return mediaType === "REELS" || mediaType === "REEL" ||
-               url.includes("/reel/") || url.includes("/reels/") || url.includes("fb.watch/");
-      }
+          return mediaType === "REELS" || mediaType === "REEL" || mediaType === "SHORT" ||
+                 metadata.content_type === "reel" || metadata.content_type === "short" ||
+                 url.includes("/reel/") || url.includes("/reels/") || url.includes("/shorts/") || url.includes("fb.watch/");
+        }
       if (contentType === "videos") {
         return mediaType === "VIDEO" ||
                url.includes("/watch") || url.includes("/videos/") || url.includes("/tv/");

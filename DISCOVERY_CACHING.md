@@ -35,3 +35,7 @@ The database serializer retains provider-specific media metadata, including `med
 ## Verification
 
 Backend tests: `python -m pytest -q` (69 passed in the updated project snapshot).
+
+## YouTube Shorts discovery
+
+The YouTube provider runs a separate `search.list` pass for Shorts candidates in addition to the standard `mostPopular` chart. It requests short-duration results for the configured `YOUTUBE_REGION_CODE`, fetches details, excludes items longer than 180 seconds, and stores qualifying results with `content_type=short`, `media_type=SHORT`, and a `/shorts/{videoId}` permalink. The provider mixes Shorts and regular videos in the returned limit so the standard trending chart cannot crowd all Shorts out of the feed. YouTube Data API does not expose a definitive vertical-orientation/Shorts flag, so this is a best-effort classification based on Shorts search results and duration, not a guarantee of complete Shorts coverage.

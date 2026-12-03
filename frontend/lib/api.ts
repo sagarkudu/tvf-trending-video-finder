@@ -36,6 +36,7 @@ export interface DiscoveryResponse {
   generated_at?: string
   cache_status?: "database" | "redis" | "live" | "refreshed"
   last_fetched_at?: string | null
+  persistence?: { enabled: boolean; success: boolean; saved_count: number; error?: string | null }
   source_results: Record<string, {success: boolean; count: number; error?: string | null}>
 }
 export interface ProviderStatus {
@@ -76,10 +77,11 @@ async function request<T>(
   endpoint: string,
   options: RequestInit = {},
   forceRefresh = false,
+  skipMemoryCache = false,
 ): Promise<T> {
   const method = (options.method || 'GET').toUpperCase()
   const cacheKey = `${method}:${endpoint}`
-  const canCache = method === 'GET'
+  const canCache = method === 'GET' && !skipMemoryCache
 
   if (canCache && forceRefresh) {
     getCache.delete(cacheKey)
@@ -96,13 +98,26 @@ async function request<T>(
   }
 
   const fetchPromise = (async () => {
-    const response = await fetch(`${API_URL}${endpoint}`, {
-      ...options,
-      headers: {'Accept': 'application/json', ...(options.headers || {})},
-      // The application-level cache above is intentional; bypass browser/CDN
-      // caching so an explicit Refresh always reaches the API.
-      cache: 'no-store',
-    })
+    const controller = new AbortController()
+    const timeoutId = setTimeout(() => controller.abort(), 20_000)
+    let response: Response
+    try {
+      response = await fetch(`${API_URL}${endpoint}`, {
+        ...options,
+        signal: options.signal || controller.signal,
+        headers: {'Accept': 'application/json', ...(options.headers || {})},
+        // The application-level cache above is intentional; bypass browser/CDN
+        // caching so an explicit Refresh always reaches the API.
+        cache: 'no-store',
+      })
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') {
+        throw new Error('Request timed out after 20 seconds. Partial provider failures are reported by the API; please retry.')
+      }
+      throw error
+    } finally {
+      clearTimeout(timeoutId)
+    }
     if (!response.ok) {
       const body = await response.text().catch(() => '')
       throw new Error(`API ${response.status}: ${body || response.statusText}`)
@@ -125,9 +140,13 @@ async function request<T>(
 export const api = {
   health: () => request<Record<string, unknown>>('/api/v1/health'),
   discover: (limit = 30, category?: string) => request<DiscoveryResponse>(`/api/v1/discover?limit=${limit}${category ? `&category=${encodeURIComponent(category)}` : ''}`),
-  getTrending: (limit = 30, forceRefresh = false) => request<DiscoveryResponse>(
-    `/api/v1/trending?limit=${limit}${forceRefresh ? '&refresh=true' : ''}`, {}, forceRefresh
-  ),
+  // PostgreSQL is the durable cache for the discovery feed. Do not trust a
+  // browser-process TTL cache here: route changes must always re-read the
+  // persisted feed so refreshed Reels remain present after navigation/reload.
+  getTrending: (limit = 50, forceRefresh = false) => {
+    const endpoint = `/api/v1/trending?limit=${limit}${forceRefresh ? '&refresh=true' : ''}`
+    return request<DiscoveryResponse>(endpoint, {}, forceRefresh, true)
+  },
   clearCache: (endpoint?: string) => {
     if (endpoint) {
       for (const key of getCache.keys()) if (key.endsWith(`:${endpoint}`)) getCache.delete(key)

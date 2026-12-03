@@ -103,6 +103,11 @@ class Settings:
             "time_filter": "day",
             "limit_per_subreddit": 5,
         },
+        "facebook_indexed": {
+            "timeout": 7,
+            "max_results": 30,
+            "own_page_ids": [x.strip() for x in os.getenv("FACEBOOK_OWN_PAGE_IDS", os.getenv("FACEBOOK_PAGE_ID", "")).split(",") if x.strip()],
+        },
         "instagram": {
             "access_token": os.getenv("INSTAGRAM_ACCESS_TOKEN", ""),
             "basic_display_token": os.getenv("INSTAGRAM_BASIC_DISPLAY_TOKEN", ""),
