@@ -1,6 +1,7 @@
 """Background tasks for video verification."""
 
 import logging
+import re
 from datetime import datetime
 from celery import shared_task
 from app.workers.celery_app import celery_app
@@ -146,6 +147,11 @@ def _verify_single_video(video) -> str:
             facebook_url = (host.endswith("facebook.com") and ("/watch" in path or "/videos/" in path or "/reel/" in path)) or host.endswith("fb.watch")
             tiktok_url = host.endswith("tiktok.com") and "/video/" in path
             reddit_url = host.endswith("reddit.com") and "/comments/" in path
+            x_url = host in {"x.com", "twitter.com"} and "/status/" in path
+            dailymotion_url = host.endswith("dailymotion.com") and "/video/" in path or host == "dai.ly"
+            vimeo_url = host.endswith("vimeo.com") and bool(re.search(r"/\d+", path))
+            pinterest_url = host.endswith("pinterest.com") and "/pin/" in path
+            linkedin_url = host.endswith("linkedin.com") and ("/posts/" in path or "/feed/update/" in path)
             for source in getattr(video, "sources", []) or []:
                 meta = source.source_metadata or {}
                 provider = (source.provider_name or "").lower()
@@ -155,7 +161,7 @@ def _verify_single_video(video) -> str:
                     or (provider == "reddit" and meta.get("is_native_reddit_video"))):
                     checks["has_video_content"] = True
                     break
-            if (video.source_platform == "youtube" and youtube_url) or (video.source_platform == "instagram" and instagram_url) or (video.source_platform == "facebook" and facebook_url) or (video.source_platform == "tiktok" and tiktok_url) or (video.source_platform == "reddit" and reddit_url) or path.endswith((".mp4", ".m3u8", ".webm", ".mov")):
+            if (video.source_platform == "youtube" and youtube_url) or (video.source_platform == "instagram" and instagram_url) or (video.source_platform == "facebook" and facebook_url) or (video.source_platform == "tiktok" and tiktok_url) or (video.source_platform == "reddit" and reddit_url) or (video.source_platform in {"x", "twitter"} and x_url) or (video.source_platform == "dailymotion" and dailymotion_url) or (video.source_platform == "vimeo" and vimeo_url) or (video.source_platform == "pinterest" and pinterest_url) or (video.source_platform == "linkedin" and linkedin_url) or path.endswith((".mp4", ".m3u8", ".webm", ".mov")):
                 checks["has_video_content"] = True
 
         # Determine status

@@ -56,14 +56,20 @@ export function VideoGallery({
   }, [cardsToShow.desktop, cardsToShow.tablet, cardsToShow.mobile])
 
   const pageCount = Math.max(1, Math.ceil(videos.length / visibleCards))
-  const currentPage = Math.min(page, pageCount - 1)
+  const currentPage = Math.min(Math.max(0, page), Math.max(0, pageCount - 1))
   const visibleVideos = useMemo(
     () => videos.slice(currentPage * visibleCards, (currentPage + 1) * visibleCards),
     [videos, currentPage, visibleCards],
   )
 
-  useEffect(() => { setPage(0) }, [videos])
-  useEffect(() => { if (!autoPlay || !isPlaying || isHovered || pageCount <= 1) return; const timer = window.setInterval(() => setPage(p => (p + 1) % pageCount), autoPlayInterval); return () => window.clearInterval(timer) }, [autoPlay, isPlaying, isHovered, pageCount, autoPlayInterval])
+  useEffect(() => {
+    setPage(0)
+  }, [videos])
+  useEffect(() => {
+    if (!autoPlay || !isPlaying || isHovered || pageCount <= 1) return
+    const timer = window.setInterval(() => setPage(p => (p + 1) % pageCount), autoPlayInterval)
+    return () => window.clearInterval(timer)
+  }, [autoPlay, isPlaying, isHovered, pageCount, autoPlayInterval])
 
   const previous = useCallback(() => setPage(p => (p - 1 + pageCount) % pageCount), [pageCount])
   const next = useCallback(() => setPage(p => (p + 1) % pageCount), [pageCount])

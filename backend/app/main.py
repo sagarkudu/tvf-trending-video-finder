@@ -5,8 +5,10 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from datetime import datetime
+import os
 
 from app.core.config import settings
+from app.core.logging import setup_logging
 from app.discovery.providers import register_all_providers
 from app.discovery.providers.registry import get_registry
 
@@ -25,39 +27,50 @@ from app.api.v1.endpoints import (
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan manager."""
-    print(f"🚀 Starting {settings.APP_NAME} v{settings.APP_VERSION}")
+    # Setup logging first
+    log_level = os.getenv("LOG_LEVEL", "INFO")
+    log_dir = os.getenv("LOG_DIR", "/app/logs")
+    max_days = int(os.getenv("LOG_MAX_DAYS", "30"))
+    setup_logging(log_level=log_level, log_dir=log_dir, max_days=max_days)
+    import logging
+    logger = logging.getLogger(__name__)
+
+    logger.info(f"Starting {settings.APP_NAME} v{settings.APP_VERSION}")
     try:
         from app.db.base import init_db
         init_db()
-        print("✅ Database initialized")
+        logger.info("Database initialized")
     except Exception as exc:
-        print(f"⚠️ Database initialization failed: {exc}")
+        logger.error(f"Database initialization failed: {exc}")
 
     # Initialize cache
     try:
         from app.services.cache import init_cache
         await init_cache()
         from app.services.cache import get_cache_service
-        print("✅ Cache connected" if get_cache_service().is_available else "⚠️ Cache unavailable; running without cache")
+        if get_cache_service().is_available:
+            logger.info("Cache connected")
+        else:
+            logger.warning("Cache unavailable; running without cache")
     except Exception as e:
-        print(f"⚠️ Cache connection failed: {e}")
+        logger.warning(f"Cache connection failed: {e}")
 
     # Register discovery providers
     try:
         registry = get_registry()
         register_all_providers(registry, config=getattr(settings, 'PROVIDER_CONFIG', None))
         provider_names = list(registry.get_all_providers().keys())
-        print(f"✅ Discovery providers registered: {provider_names}")
+        logger.info(f"Discovery providers registered: {provider_names}")
     except Exception as e:
-        print(f"⚠️ Provider registration failed: {e}")
+        logger.error(f"Provider registration failed: {e}")
 
     yield
 
-    print("🛑 Shutting down...")
+    logger.info("Shutting down...")
     try:
         from app.services.cache import close_cache
         await close_cache()
-        print("✅ Cache disconnected")
+        logger.info("Cache disconnected")
     except Exception:
         pass
 

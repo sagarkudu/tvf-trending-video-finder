@@ -48,6 +48,10 @@ class FacebookProvider(VideoProvider):
             "credentials_missing" if not self.access_token else
             "no_public_targets" if not self.page_ids else "configured"
         )
+        # Keep the optional Graph API provider out of global discovery unless
+        # explicit authorized Page targets are configured. Global indexed
+        # discovery is handled by facebook_indexed and needs no Page IDs.
+        self.is_active = bool(self.access_token and self.page_ids)
         self.last_error_code: Optional[int] = None
         self.last_error_type: Optional[str] = None
         self.last_error_message: Optional[str] = None

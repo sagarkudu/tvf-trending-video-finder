@@ -1,9 +1,10 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { Activity, ArrowRight, Cable, Flame, Play, RefreshCw, Search, ShieldCheck, Sparkles, Zap } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { VideoGallery } from "@/components/VideoGallery";
 import { CategoryFilter } from "@/components/CategoryFilter";
+import { ContentTypeFilter } from "@/components/ContentTypeFilter";
 import { api, Video, AIInsight, ProviderStatus } from "@/lib/api";
 import Link from "next/link";
 
@@ -13,6 +14,7 @@ export default function HomePage() {
   const [categories, setCategories] = useState<string[]>([]);
   const [sources, setSources] = useState<Record<string, ProviderStatus>>({});
   const [category, setCategory] = useState("all");
+  const [contentType, setContentType] = useState<"all" | "reels" | "videos">("all");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [workflowBusy, setWorkflowBusy] = useState(false);
@@ -24,16 +26,41 @@ export default function HomePage() {
     catch (e) { setError(e instanceof Error ? e.message : "AI workflow could not complete"); }
     finally { setWorkflowBusy(false); }
   };
-  const load = async () => {
+  const load = async (forceRefresh = false) => {
     setLoading(true); setError("");
     try {
-      const [feed, cats, insightRows, providerRows] = await Promise.all([api.getTrending(), api.getCategories(), api.getInsights(), api.getSources()]);
+      const [feed, cats, insightRows, providerRows] = await Promise.all([api.getTrending(30, forceRefresh), api.getCategories(), api.getInsights(), api.getSources()]);
       setVideos(feed.videos || []); setCategories(cats || []); setInsights(insightRows || []); setSources(providerRows || {});
     } catch (e) { setError(e instanceof Error ? e.message : "Unable to load live discovery data"); }
     finally { setLoading(false); }
   };
   useEffect(() => { void load(); }, []);
-  const visible = category === "all" ? videos : videos.filter(v => v.category === category);
+
+  const filteredVideos = useMemo(() => {
+    let result = videos;
+    if (category !== "all") {
+      result = result.filter(v => v.category === category);
+    }
+    if (contentType !== "all") {
+      result = result.filter(v => {
+        const metadata = v.source_metadata || {};
+        const mediaType = (metadata.media_type || metadata.media_product_type || "").toString().toUpperCase();
+        const url = v.original_url.toLowerCase();
+
+        if (contentType === "reels") {
+          return mediaType === "REELS" || mediaType === "REEL" ||
+                 url.includes("/reel/") || url.includes("/reels/") || url.includes("fb.watch/");
+        }
+        if (contentType === "videos") {
+          return mediaType === "VIDEO" ||
+                 url.includes("/watch") || url.includes("/videos/") || url.includes("/tv/");
+        }
+        return true;
+      });
+    }
+    return result;
+  }, [videos, category, contentType]);
+
   const providerList = Object.entries(sources);
   const configuredCount = providerList.filter(([, source]) => source.configured).length;
   return <>
@@ -50,8 +77,8 @@ export default function HomePage() {
       </div>
       <div className="hero-panel">
         <div className="hero-panel-top"><span className="live-indicator"/> DISCOVERY OVERVIEW <span className="hero-panel-label">LIVE</span></div>
-        <div className="hero-panel-metric"><span>Videos discovered</span><strong>{loading ? "—" : videos.length.toLocaleString()}</strong></div>
-        <div className="hero-panel-track"><span style={{width: `${Math.min(videos.length * 3, 100)}%`}}/></div>
+        <div className="hero-panel-metric"><span>Videos discovered</span><strong>{loading ? "—" : filteredVideos.length.toLocaleString()}</strong></div>
+        <div className="hero-panel-track"><span style={{width: `${Math.min(filteredVideos.length * 3, 100)}%`}}/></div>
         <div className="hero-panel-grid">
           <div><strong>{loading ? "—" : configuredCount}</strong><span>Configured sources</span></div>
           <div><strong>{loading ? "—" : insights.length}</strong><span>AI insights</span></div>
@@ -61,17 +88,30 @@ export default function HomePage() {
     </section>
 
     <section className="dashboard-stats">
-      <Stat Icon={Play} value={String(videos.length)} label="Videos discovered" />
-      <Stat Icon={Zap} value={String(videos.filter(v => (v.viral_score || 0) >= 70).length)} label="High-signal videos" />
+      <Stat Icon={Play} value={String(filteredVideos.length)} label="Videos discovered" />
+      <Stat Icon={Zap} value={String(filteredVideos.filter(v => (v.viral_score || 0) >= 70).length)} label="High-signal videos" />
       <Stat Icon={Cable} value={`${configuredCount}/${providerList.length || 0}`} label="Sources configured" />
       <Stat Icon={Activity} value={String(insights.length)} label="Stored insights" />
     </section>
 
-    <div className="section-heading"><div><div className="section-kicker">Discovery feed</div><h2>Trending right now</h2><p>Fresh results returned by your configured providers</p></div><div className="heading-actions"><button className="secondary-button" onClick={() => void load()} disabled={loading}><RefreshCw size={14}/> Refresh</button><Link href="/trending" className="text-link">View all <ArrowRight size={14}/></Link></div></div>
+    <div className="section-heading">
+      <div>
+        <div className="section-kicker">Discovery feed</div>
+        <h2>Trending right now</h2>
+        <p>Saved results from your configured providers · Refresh to fetch new content</p>
+      </div>
+      <div className="heading-actions">
+        <button className="secondary-button" onClick={() => void load(true)} disabled={loading}>
+          <RefreshCw size={14} /> {loading ? "Loading…" : "Fetch latest"}
+        </button>
+        <Link href="/trending" className="text-link">View all <ArrowRight size={14} /></Link>
+      </div>
+    </div>
     {error && <div className="empty-state" role="alert">{error}. Check backend availability and provider credentials.</div>}
     {loading ? <div className="empty-state">Fetching live video data…</div> : <>
       {categories.length > 0 && <CategoryFilter categories={["all", ...categories]} selected={category} onSelect={setCategory} />}
-      <VideoGallery videos={visible} autoPlay={false} cardsToShow={{ desktop: 3, tablet: 2, mobile: 1 }} />
+      <ContentTypeFilter selected={contentType} onSelect={setContentType} />
+      <VideoGallery videos={filteredVideos} autoPlay={false} cardsToShow={{ desktop: 3, tablet: 2, mobile: 1 }} />
     </>}
 
     <div className="section-heading"><div><div className="section-kicker">Connected platforms</div><h2>Discovery sources</h2><p>See which integrations are ready and what access they support</p></div><Link href="/sources" className="text-link">Manage sources <ArrowRight size={14}/></Link></div>

@@ -1,6 +1,7 @@
 """Live multi-provider discovery, normalization and persistence."""
 import logging
 import re
+import hashlib
 from urllib.parse import urlparse, parse_qs
 from datetime import datetime, timezone
 from typing import Optional
@@ -11,6 +12,20 @@ from app.discovery.base.provider import track_provider_health
 from app.services.scoring import calculate_video_score
 
 logger = logging.getLogger(__name__)
+
+# Cache service - will be initialized on first use
+_cache_service = None
+
+def get_cache_service():
+    """Get or initialize the cache service."""
+    global _cache_service
+    if _cache_service is None:
+        try:
+            from app.services.cache import get_cache_service as _get_cache
+            _cache_service = _get_cache()
+        except Exception:
+            pass
+    return _cache_service
 
 
 def _is_verified_video_candidate(item) -> bool:
@@ -30,6 +45,9 @@ def _is_verified_video_candidate(item) -> bool:
     explicit_video = bool(metadata.get("is_video") or metadata.get("is_native_reddit_video") or metadata.get("content_type") == "video"
                           or str(metadata.get("media_url") or "").lower().split("?")[0].endswith((".mp4", ".m3u8", ".mov", ".webm")))
 
+    # Allow indexed search providers to pass through more broadly
+    is_indexed_provider = metadata.get("discovery_method") == "public_search_index"
+
     # YouTube watch, Shorts, live and embed URLs.
     if host in {"youtube.com", "m.youtube.com", "music.youtube.com"}:
         return bool(parse_qs(parsed.query).get("v") or re.match(r"^/(shorts|live|embed)/[^/]+", path))
@@ -38,6 +56,10 @@ def _is_verified_video_candidate(item) -> bool:
 
     # Instagram permalinks can use /reel/ or /p/. /p/ requires explicit VIDEO metadata.
     if host in {"instagram.com", "instagr.am"}:
+        # Indexed search: accept any /reel/, /reels/, /tv/, /p/ paths
+        if is_indexed_provider:
+            # Accept all video-related paths for indexed search
+            return bool(re.match(r"^/(reel|reels|tv)/[^/]+", path) or re.match(r"^/p/[^/]+", path))
         return bool(re.match(r"^/(reel|reels|tv)/[^/]+", path) or
                     (re.match(r"^/p/[^/]+", path) and (media_type in {"VIDEO", "REELS"} or explicit_video)))
 
@@ -45,6 +67,9 @@ def _is_verified_video_candidate(item) -> bool:
     if host == "fb.watch":
         return True
     if host in {"facebook.com", "m.facebook.com", "web.facebook.com"}:
+        # Indexed search: accept /watch/ paths more broadly
+        if is_indexed_provider:
+            return bool(re.match(r"^/(watch|reel|reels)/", path) or re.search(r"/videos?/\d+", path))
         return bool(re.match(r"^/(watch|reel|reels)/", path) or
                     re.search(r"/videos?/\d+", path) or
                     ("/posts/" in path and (explicit_video or "VIDEO" in media_type)))
@@ -160,12 +185,106 @@ def persist_video(db: Session, item):
     return row
 
 
-async def discover_live(query: Optional[str], limit: int, db: Optional[Session] = None, provider_names: Optional[list[str]] = None):
+def _database_video_to_api(row):
+    """Serialize a previously discovered video without contacting providers."""
+    metadata = {}
+    source_records = []
+    for source in row.sources or []:
+        source_metadata = source.source_metadata or {}
+        source_records.append({
+            "provider_name": source.provider_name,
+            "source_metadata": source_metadata,
+        })
+        # Keep provider-specific media type fields available to the reels filter.
+        for key, value in source_metadata.items():
+            metadata.setdefault(key, value)
+    metadata["source_records"] = source_records
+    metadata["source_providers"] = list(dict.fromkeys(x["provider_name"] for x in source_records))
+    score_record = Video(
+        title=row.title,
+        original_url=row.original_url,
+        verified_view_count=row.verified_view_count,
+        verified_like_count=row.verified_like_count,
+        verified_comment_count=row.verified_comment_count,
+        published_at=row.published_at,
+        status=row.status,
+        verification_confidence=row.verification_confidence,
+    )
+    score = round(calculate_video_score(
+        score_record, cross_source_signals=max(1, len(metadata["source_providers"]))
+    ).total_score, 1)
+    return {
+        "id": row.id,
+        "title": row.title,
+        "description": row.description,
+        "original_url": row.original_url,
+        "thumbnail_url": row.thumbnail_url,
+        "creator_name": row.creator_name,
+        "source_platform": row.source_platform or "unknown",
+        "category": row.category,
+        "tags": row.tags or [],
+        "published_at": row.published_at.isoformat() if row.published_at else None,
+        "verified_view_count": row.verified_view_count,
+        "verified_like_count": row.verified_like_count,
+        "verified_comment_count": row.verified_comment_count,
+        "viral_score": score,
+        "ranking_position": None,
+        "trending_rank": None,
+        "verification_confidence": row.verification_confidence or 0.0,
+        "status": row.status,
+        "source_metadata": metadata,
+    }
+
+
+async def discover_live(
+    query: Optional[str],
+    limit: int,
+    db: Optional[Session] = None,
+    provider_names: Optional[list[str]] = None,
+    force_refresh: bool = False,
+    prefer_database: bool = False,
+):
+    from app.core.config import settings
+
+    # Trending feed is persistent: serve PostgreSQL first and only contact external
+    # providers on explicit refresh or when the database has no discovered records.
+    if prefer_database and db is not None and not force_refresh and not query and not provider_names:
+        cached_rows = (
+            db.query(Video)
+            .order_by(Video.published_at.desc().nullslast(), Video.updated_at.desc())
+            .limit(limit)
+            .all()
+        )
+        if cached_rows:
+            newest = max((row.updated_at for row in cached_rows if row.updated_at), default=None)
+            return {
+                "videos": [_database_video_to_api(row) for row in cached_rows],
+                "count": len(cached_rows),
+                "source_results": {"database": {"success": True, "count": len(cached_rows)}},
+                "query": None,
+                "generated_at": newest.isoformat() if newest else datetime.utcnow().isoformat(),
+                "cache_status": "database",
+                "last_fetched_at": newest.isoformat() if newest else None,
+            }
+
+    # Redis is an acceleration layer, not the source of truth. Explicit refresh
+    # always bypasses it and performs a provider fetch.
+    
+    cache = get_cache_service()
+    cache_key = f"discovery:{query or 'trending'}:{limit}:{','.join(provider_names or [])}"
+    if not force_refresh and cache and hasattr(cache, 'is_available') and cache.is_available:
+        cached = await cache.get(cache_key)
+        if cached:
+            cached["cache_status"] = "redis"
+            logger.debug(f"Cache hit for {cache_key}")
+            return cached
+
     registry = get_registry()
     providers = registry.get_active_providers()
     if provider_names:
         wanted = {name.lower() for name in provider_names}
         providers = [p for p in providers if p.provider_name.lower() in wanted]
+
     import asyncio
     async def run(provider):
         try:
@@ -235,5 +354,15 @@ async def discover_live(query: Optional[str], limit: int, db: Optional[Session] 
     # Sort only on real available metrics; unknown metrics remain unknown.
     output.sort(key=lambda v: (v["verified_view_count"] is not None, v["verified_view_count"] or 0,
                                v["published_at"] or ""), reverse=True)
-    return {"videos": output, "count": len(output), "source_results": source_results,
-            "query": query, "generated_at": datetime.utcnow().isoformat()}
+    result = {"videos": output, "count": len(output), "source_results": source_results,
+            "query": query, "generated_at": datetime.utcnow().isoformat(),
+            "cache_status": "refreshed" if force_refresh else "live"}
+
+    # Cache the result
+    if cache and hasattr(cache, 'is_available') and cache.is_available:
+        try:
+            await cache.set(cache_key, result, ttl=settings.TRENDING_CACHE_TTL_SECONDS)
+        except Exception as e:
+            logger.debug(f"Cache set failed: {e}")
+
+    return result

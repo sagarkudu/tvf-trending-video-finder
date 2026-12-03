@@ -1,6 +1,7 @@
 """Celery application configuration for background tasks."""
 
 from celery import Celery
+import os
 from app.core.config import settings
 
 # Create Celery app
@@ -31,7 +32,7 @@ celery_app.conf.update(
     beat_schedule={
         "discover-trending-videos": {
             "task": "app.workers.tasks.discovery.run_discovery_pipeline",
-            "schedule": 300.0,  # Every 5 minutes
+            "schedule": max(60, int(os.getenv("DISCOVERY_INTERVAL_SECONDS", "900"))),  # Default every 15 minutes
         },
         "verify-pending-videos": {
             "task": "app.workers.tasks.verification.verify_pending_videos",

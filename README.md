@@ -194,3 +194,17 @@ See [PLATFORM_SETUP.md](PLATFORM_SETUP.md) for the official Google/Meta setup st
 This project runs Facebook in **third-party Page discovery mode**. Set `FACEBOOK_ACCESS_TOKEN` and `FACEBOOK_PUBLIC_PAGE_IDS` to comma-separated third-party Page IDs that the Meta app is approved and authorized to read. Keep owned Page IDs in `FACEBOOK_PAGE_ID` or `FACEBOOK_OWN_PAGE_IDS`; the provider always removes those IDs from the public target list. `FACEBOOK_PAGE_IDS` remains supported as a legacy target variable, with the same owned-Page exclusion.
 
 The Sources page distinguishes `credentials_missing`, `no_public_targets`, `configured`, `permission_error`, `auth_error`, `target_error`, `connection_error`, and `no_results`. A configured token without any eligible third-party Page IDs is reported as `no_public_targets`, not as missing credentials. After a live discovery attempt, Meta Graph API error codes and a token-safe diagnostic message are exposed in provider status. Third-party Page content requires Meta Page Public Content Access approval where applicable. The Graph API does not provide a global Facebook trending feed, and this integration cannot bypass Meta app review or permissions.
+
+## Global Facebook discovery (public search index)
+
+ViralScope registers two separate Facebook sources:
+
+- `facebook_indexed`: searches worldwide public search-engine indexes for publicly indexed Facebook Watch/video/Reel URLs. It requires no Facebook token and no manually maintained Page ID list. Results are marked `discovery_method=public_search_index` and `data_access=public_search_result` so they remain distinguishable from Meta-verified Graph API data. Coverage depends on search-engine indexing; it is not exhaustive or guaranteed real-time, and engagement metrics are not verified by Meta.
+- `facebook`: optional Meta Graph API integration for specifically authorized Page feeds. It still requires a Meta access token, approved permissions and explicitly configured Page IDs. It does not provide global Facebook trending discovery.
+
+The indexed provider uses the existing public DuckDuckGo HTML search integration to retrieve indexed search results only. It does not crawl Facebook pages directly, bypass authentication, or access private/restricted content. No Facebook environment variables are required for `facebook_indexed`.
+
+
+## Platform integrations
+
+See [PLATFORM_INTEGRATION_GUIDE.md](PLATFORM_INTEGRATION_GUIDE.md) for the nine-platform discovery matrix, credential setup, API limitations, and validation endpoints.

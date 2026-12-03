@@ -224,3 +224,44 @@ def test_facebook_provider_explains_missing_public_targets(monkeypatch):
     assert result.success is False
     assert "FACEBOOK_PUBLIC_PAGE_IDS" in result.error_message
     assert "own Page is intentionally excluded" in result.error_message
+
+
+
+def test_trending_prefers_persisted_database_without_calling_providers():
+    import asyncio
+    from app.discovery.providers.registry import get_registry
+    from app.services.discovery_service import discover_live
+
+    db = make_session()
+    row = Video(
+        title="Stored Instagram reel",
+        original_url="https://www.instagram.com/reel/reel-123/",
+        source_platform="instagram",
+        status="partially_verified",
+        verification_confidence=0.75,
+    )
+    db.add(row)
+    db.flush()
+    db.add(VideoSource(
+        video_id=row.id,
+        provider_name="instagram_indexed",
+        source_url=row.original_url,
+        source_metadata={"discovery_method": "public_search_index", "media_product_type": "REELS"},
+        is_primary=True,
+    ))
+    db.commit()
+
+    registry = get_registry()
+    original_providers = registry.get_active_providers
+    registry.get_active_providers = lambda: (_ for _ in ()).throw(
+        AssertionError("provider APIs must not be called for a database-backed feed")
+    )
+    try:
+        result = asyncio.run(discover_live(None, 10, db, prefer_database=True))
+        assert result["cache_status"] == "database"
+        assert result["count"] == 1
+        assert result["videos"][0]["id"] == row.id
+        assert result["videos"][0]["source_metadata"]["media_product_type"] == "REELS"
+    finally:
+        registry.get_active_providers = original_providers
+        db.close()

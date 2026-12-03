@@ -18,6 +18,10 @@ services:
       - SECRET_KEY=${SECRET_KEY:-}
       - DEBUG=${DEBUG:-false}
       - BACKEND_CORS_ORIGINS=${BACKEND_CORS_ORIGINS:-http://localhost:3000}
+      # Logging
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - LOG_DIR=/app/logs
+      - LOG_MAX_DAYS=30
       # Platform API keys
       - YOUTUBE_API_KEY=${YOUTUBE_API_KEY:-}
       - YOUTUBE_REGION_CODE=${YOUTUBE_REGION_CODE:-IN}
@@ -39,6 +43,8 @@ services:
       - INSTAGRAM_USER_ID=${INSTAGRAM_USER_ID:-}
       - INSTAGRAM_HASHTAGS=${INSTAGRAM_HASHTAGS:-viral,trending,reels}
       - META_GRAPH_API_VERSION=${META_GRAPH_API_VERSION:-v27.0}
+    volumes:
+      - backend_logs:/app/logs
     depends_on:
       db:
         condition: service_healthy
@@ -64,6 +70,10 @@ services:
       - SECRET_KEY=${SECRET_KEY:-}
       - DEBUG=${DEBUG:-false}
       - BACKEND_CORS_ORIGINS=${BACKEND_CORS_ORIGINS:-http://localhost:3000}
+      # Logging
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - LOG_DIR=/app/logs
+      - LOG_MAX_DAYS=30
       # Platform API keys
       - YOUTUBE_API_KEY=${YOUTUBE_API_KEY:-}
       - YOUTUBE_REGION_CODE=${YOUTUBE_REGION_CODE:-IN}
@@ -85,6 +95,8 @@ services:
       - INSTAGRAM_USER_ID=${INSTAGRAM_USER_ID:-}
       - INSTAGRAM_HASHTAGS=${INSTAGRAM_HASHTAGS:-viral,trending,reels}
       - META_GRAPH_API_VERSION=${META_GRAPH_API_VERSION:-v27.0}
+    volumes:
+      - backend_logs:/app/logs
     depends_on:
       db:
         condition: service_healthy
@@ -101,6 +113,7 @@ services:
     container_name: viral-scheduler
     command: celery -A app.workers.celery_app beat --loglevel=info
     environment:
+      - DISCOVERY_INTERVAL_SECONDS=${DISCOVERY_INTERVAL_SECONDS:-900}
       - POSTGRES_SERVER=db
       - POSTGRES_USER=${POSTGRES_USER:-postgres}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-localdevonly}
@@ -112,6 +125,10 @@ services:
       - SECRET_KEY=${SECRET_KEY:-}
       - DEBUG=${DEBUG:-false}
       - BACKEND_CORS_ORIGINS=${BACKEND_CORS_ORIGINS:-http://localhost:3000}
+      # Logging
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - LOG_DIR=/app/logs
+      - LOG_MAX_DAYS=30
       - YOUTUBE_API_KEY=${YOUTUBE_API_KEY:-}
       - YOUTUBE_REGION_CODE=${YOUTUBE_REGION_CODE:-IN}
       - INSTAGRAM_ACCESS_TOKEN=${INSTAGRAM_ACCESS_TOKEN:-}
@@ -123,6 +140,8 @@ services:
       - FACEBOOK_PUBLIC_PAGE_IDS=${FACEBOOK_PUBLIC_PAGE_IDS:-}
       - FACEBOOK_OWN_PAGE_IDS=${FACEBOOK_OWN_PAGE_IDS:-}
       - META_GRAPH_API_VERSION=${META_GRAPH_API_VERSION:-v27.0}
+    volumes:
+      - backend_logs:/app/logs
     depends_on:
       db:
         condition: service_healthy
@@ -192,3 +211,4 @@ services:
 volumes:
   postgres_data:
   redis_data:
+  backend_logs:

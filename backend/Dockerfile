@@ -25,7 +25,7 @@ COPY alembic/ ./alembic/
 COPY alembic.ini .
 
 # Create non-root user
-RUN useradd -m appuser && chown -R appuser:appuser /app /ms-playwright
+RUN useradd -m appuser && mkdir -p /app/logs && chown -R appuser:appuser /app /ms-playwright /app/logs
 USER appuser
 
 # Expose port

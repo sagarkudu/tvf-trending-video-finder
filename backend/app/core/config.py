@@ -58,6 +58,10 @@ class Settings:
     FACEBOOK_APP_ID: str = os.getenv("FACEBOOK_APP_ID", "")
     FACEBOOK_APP_SECRET: str = os.getenv("FACEBOOK_APP_SECRET", "")
     FACEBOOK_PAGE_ID: str = os.getenv("FACEBOOK_PAGE_ID", "")
+    X_BEARER_TOKEN: str = os.getenv("X_BEARER_TOKEN", "")
+    VIMEO_ACCESS_TOKEN: str = os.getenv("VIMEO_ACCESS_TOKEN", "")
+    PINTEREST_ACCESS_TOKEN: str = os.getenv("PINTEREST_ACCESS_TOKEN", "")
+    PINTEREST_COUNTRY_CODE: str = os.getenv("PINTEREST_COUNTRY_CODE", "US")
 
     # API
     API_V1_STR: str = "/api/v1"
@@ -75,6 +79,9 @@ class Settings:
     RECENCY_WEIGHT: float = float(os.getenv("RECENCY_WEIGHT", "0.15"))
     CROSS_SOURCE_WEIGHT: float = float(os.getenv("CROSS_SOURCE_WEIGHT", "0.10"))
     TOPIC_MOMENTUM_WEIGHT: float = float(os.getenv("TOPIC_MOMENTUM_WEIGHT", "0.10"))
+
+    # Video verification TTL for cache
+    VIDEO_VERIFICATION_TTL_SECONDS: int = int(os.getenv("VIDEO_VERIFICATION_TTL_SECONDS", "3600"))
 
     # Provider Configuration
     PROVIDER_CONFIG: dict = {
@@ -120,6 +127,11 @@ class Settings:
                 "CNN", "BBCNews", "Reuters", "NYTimes"
             ],
         },
+        "x": {"api_token": os.getenv("X_BEARER_TOKEN", ""), "max_results": 30},
+        "vimeo": {"api_token": os.getenv("VIMEO_ACCESS_TOKEN", ""), "max_results": 30},
+        "pinterest": {"api_token": os.getenv("PINTEREST_ACCESS_TOKEN", ""), "country_code": os.getenv("PINTEREST_COUNTRY_CODE", "US"), "max_results": 10},
+        "dailymotion": {"max_results": 30},
+        "linkedin": {"max_results": 20},
         "search_engine": {
             "timeout": 30,
             "max_results": 20,

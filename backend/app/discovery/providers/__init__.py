@@ -47,9 +47,21 @@ from app.discovery.providers.instagram_provider import (
     InstagramProvider,
     register_instagram_provider,
 )
+from app.discovery.providers.instagram_indexed_search import (
+    InstagramIndexedSearchProvider,
+    register_instagram_indexed_search_provider,
+)
 from app.discovery.providers.facebook_provider import (
     FacebookProvider,
     register_facebook_provider,
+)
+from app.discovery.providers.facebook_indexed_search import (
+    FacebookIndexedSearchProvider,
+    register_facebook_indexed_search_provider,
+)
+from app.discovery.providers.additional_platforms import (
+    DailymotionProvider, VimeoProvider, XProvider, PinterestProvider, LinkedInProvider,
+    register_additional_platform_providers,
 )
 
 __all__ = [
@@ -81,10 +93,16 @@ __all__ = [
     "register_youtube_provider",
     "InstagramProvider",
     "register_instagram_provider",
+    "InstagramIndexedSearchProvider",
+    "register_instagram_indexed_search_provider",
     "FacebookProvider",
     "register_facebook_provider",
+    "FacebookIndexedSearchProvider",
+    "register_facebook_indexed_search_provider",
     "RedditProvider",
     "register_reddit_api_provider",
+    "DailymotionProvider", "VimeoProvider", "XProvider", "PinterestProvider", "LinkedInProvider",
+    "register_additional_platform_providers",
 ]
 
 # Provider registration function
@@ -117,6 +135,13 @@ def register_all_providers(registry, config: dict = None):
     register_reddit_api_provider(registry, config)
     register_instagram_provider(registry, config)
     register_facebook_provider(registry, config)
+    # Global Facebook discovery uses public search-engine indexes and requires
+    # no Page IDs or Meta token. Keep Graph API discovery separately available.
+    register_facebook_indexed_search_provider(registry, config)
+    # Global Instagram discovery uses public search-engine indexes and requires
+    # no professional account or Meta token.
+    register_instagram_indexed_search_provider(registry, config)
+    register_additional_platform_providers(registry, config)
 
     logger = __import__('logging').getLogger(__name__)
     logger.info(f"Registered all providers: {list(registry.get_all_providers().keys())}")
