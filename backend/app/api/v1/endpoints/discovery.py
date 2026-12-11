@@ -14,7 +14,7 @@ async def discover_videos(
     q: Optional[str] = Query(None, description="Optional discovery keyword"),
     category: Optional[str] = Query(None),
     providers: Optional[str] = Query(None, description="Comma-separated provider IDs"),
-    limit: int = Query(30, ge=1, le=100),
+    limit: int = Query(60, ge=1, le=100),
     refresh: bool = Query(False, description="Force a fresh provider fetch"),
     db: Session = Depends(get_db),
 ):
@@ -24,7 +24,7 @@ async def discover_videos(
 
 
 @router.get("/search")
-async def search_videos(q: str = Query(..., min_length=2), limit: int = Query(30, ge=1, le=100),
+async def search_videos(q: str = Query(..., min_length=2), limit: int = Query(60, ge=1, le=100),
                         providers: Optional[str] = Query(None), db: Session = Depends(get_db)):
     names = [x.strip() for x in providers.split(",") if x.strip()] if providers else None
     return await discover_live(q, limit, db, names)
@@ -52,6 +52,9 @@ async def provider_status():
         elif name == "linkedin":
             configured = True
             requirement = None
+        elif name == "socialcrawl":
+            configured = bool(getattr(provider, "api_key", ""))
+            requirement = "SOCIALCRAWL_API_KEY"
         elif name == "youtube":
             configured = bool(getattr(provider, "api_key", None))
             requirement = "YOUTUBE_API_KEY"
@@ -72,33 +75,14 @@ async def provider_status():
                     getattr(provider, "connection_state", "configured") if name == "facebook" else
                     "configured" if configured else "credentials_missing"
                 )}
-        if name == "facebook_indexed":
+        if name == "socialcrawl":
             item.update({
-                "configured": True,
-                "connection_state": "indexed_search_available",
-                "discovery_scope": "Worldwide publicly indexed Facebook video URLs",
-                "discovery_method": "public_search_index",
-                "requires_page_ids": False,
-                "requires_facebook_access_token": False,
-                "coverage_limitation": (
-                    "Search-index coverage only: results depend on public pages indexed by search engines; "
-                    "not a complete Facebook feed and not guaranteed real-time."
-                ),
-                "source_type": "indexed_public_search",
-            })
-        if name == "instagram_indexed":
-            item.update({
-                "configured": True,
-                "connection_state": "indexed_search_available",
-                "discovery_scope": "Worldwide publicly indexed Instagram Reel/video URLs",
-                "discovery_method": "public_search_index",
-                "requires_page_ids": False,
-                "requires_instagram_access_token": False,
-                "coverage_limitation": (
-                    "Search-index coverage only: results depend on public pages indexed by search engines; "
-                    "not a complete Instagram feed and not guaranteed real-time."
-                ),
-                "source_type": "indexed_public_search",
+                "configured": bool(getattr(provider, "api_key", "")),
+                "connection_state": "configured" if getattr(provider, "api_key", "") else "credentials_missing",
+                "required_configuration": None if getattr(provider, "api_key", "") else "SOCIALCRAWL_API_KEY",
+                "discovery_scope": "SocialCrawl public Instagram trending Reels/search and Facebook video search",
+                "source_type": "third_party_public_social_api",
+                "coverage_limitation": "Publicly accessible Instagram trending/search results and Facebook keyword-ranked video results; availability and platform restrictions still apply.",
             })
         if name == "facebook":
             has_token = bool(getattr(provider, "access_token", None))

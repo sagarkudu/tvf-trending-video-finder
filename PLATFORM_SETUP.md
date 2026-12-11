@@ -110,3 +110,29 @@ The dashboard only accepts known video URLs / API-identified video media. Generi
 Hacker News posts and product pages are excluded from the video gallery. A provider may return
 zero results when the platform has no accessible videos, the token lacks permissions, or the
 platform's API does not expose the requested content.
+
+
+## Optional SocialCrawl discovery (Facebook + Instagram)
+
+Set `SOCIALCRAWL_API_KEY` to enable native public-data discovery. The adapter uses the documented
+`/v1/instagram/reels/trending`, `/v1/instagram/search/reels`, and
+`/v1/instagram/search/popular` routes, plus `/v1/facebook/search/videos` with cursor paging.
+Instagram therefore has a dedicated platform trending-Reels source. Facebook's documented API
+has no global trending feed; Facebook results are ranked public video-search results, with Reels
+identified from the returned media type/URL. Only verified video media is admitted. YouTube
+continues to use the official YouTube Data API. Configure `SOCIALCRAWL_TIMEOUT=36`,
+`SOCIALCRAWL_MAX_RESULTS=50`, and `SOCIALCRAWL_MAX_PAGES=3` optionally. The provider does not
+bypass private-account, private-group, age, or country restrictions. A successful provider call
+does not guarantee five results in every platform/type bucket; inspect provider diagnostics and
+quota balance for actual supply.
+
+
+
+## SocialCrawl Instagram, Facebook metrics and categories (Dec 11, 2026)
+
+- Instagram Reels discovery uses the documented `reels/trending` and `search/reels` endpoints. Search pagination follows `pagination.next_cursor`.
+- When `search/popular` returns `RESOURCE_NOT_FOUND`, the adapter falls back to `search/hashtag?hashtag=viral&type=top` and filters to actual video media; it does not treat photo posts as videos.
+- Facebook `search/videos` requests `include=details` so the API can return views, likes, comments, duration and publish time. SocialCrawl charges an additional credit for each successfully enriched video.
+- Instagram metrics are read from `post.engagement` (and supported aliases). Category uses SocialCrawl `computed.content_category` where present, otherwise a conservative caption/title classifier.
+- Existing records are backfilled with a category and source-provided counters when later discovery returns them.
+- Diagnostics now include extracted row counts and sanitized response key names to help distinguish empty API results from parser mismatches without logging captions, URLs or API keys.

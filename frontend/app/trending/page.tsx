@@ -19,7 +19,7 @@ export default function TrendingPage() {
     setLoading(true);
     setError("");
     try {
-      const [feed, cats] = await Promise.all([api.getTrending(50, forceRefresh), api.getCategories()]);
+      const [feed, cats] = await Promise.all([api.getTrending(60, forceRefresh), api.getCategories()]);
       setVideos(feed.videos || []);
       setCategories(cats || []);
       if (feed.persistence && !feed.persistence.success) {

@@ -7,8 +7,8 @@ The application normalizes discovered public video links into the same video mod
 | Platform | Discovery method | Credentials |
 |---|---|---|
 | YouTube | YouTube Data API v3; most-popular chart and keyword search | `YOUTUBE_API_KEY` |
-| Instagram | Meta Graph API hashtag media for an eligible Professional account; public indexed Reels fallback | `INSTAGRAM_ACCESS_TOKEN`, `INSTAGRAM_USER_ID`, app review/permissions |
-| Facebook | Authorized Page API integration and public indexed Watch/Reel search | `FACEBOOK_ACCESS_TOKEN`, approved Page IDs/permissions for Graph API; indexed fallback requires no token |
+| Instagram | SocialCrawl Trending Reels + Search Reels + Search Popular; optional Meta Graph API for authorized Professional accounts | `SOCIALCRAWL_API_KEY`; Meta credentials optional |
+| Facebook | SocialCrawl Search Videos with cursor pagination; optional authorized Meta Page API integration | `SOCIALCRAWL_API_KEY`; Meta token and approved Page IDs only for authorized Page discovery |
 | X (Twitter) | X API v2 recent search for posts containing videos; public indexed fallback | `X_BEARER_TOKEN` and an X API project/tier with recent-search access |
 | Reddit | Reddit API/community video posts | Optional `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`; public endpoints may be rate-limited |
 | Dailymotion | Dailymotion video search API where permitted; public indexed fallback | No additional setting in this build; if the API starts requiring an app key, use indexed fallback until configured |
@@ -23,6 +23,12 @@ Copy `.env.example` to `.env` and fill the credentials you have. Do not commit `
 ```dotenv
 YOUTUBE_API_KEY=your_google_cloud_youtube_data_api_key
 YOUTUBE_REGION_CODE=IN
+
+# Public Facebook and Instagram discovery
+SOCIALCRAWL_API_KEY=your_socialcrawl_api_key
+SOCIALCRAWL_TIMEOUT=36
+SOCIALCRAWL_MAX_RESULTS=50
+SOCIALCRAWL_MAX_PAGES=3
 
 INSTAGRAM_ACCESS_TOKEN=your_meta_graph_api_token
 INSTAGRAM_USER_ID=your_instagram_professional_account_id
@@ -56,7 +62,7 @@ Restart/recreate the backend after changing environment variables. The applicati
 2. Use an eligible Instagram Professional account (Business/Creator) and connect it to a Facebook Page as required by Meta's current onboarding.
 3. Complete App Review/Advanced Access for the permissions required by the endpoints your app uses. Hashtag discovery is permission-gated and is not arbitrary global Reel search.
 4. Set `INSTAGRAM_ACCESS_TOKEN` and `INSTAGRAM_USER_ID`. For Facebook, set a valid token and only Page IDs the app is permitted to read in `FACEBOOK_PUBLIC_PAGE_IDS`.
-5. The Facebook indexed provider is separate and does not need Meta credentials; its coverage depends on search indexing. Meta's Page API does not provide a global trending-Reels endpoint.
+5. SocialCrawl public discovery is separate from Meta Graph API and does not require Meta credentials. Meta's Page API does not provide a global trending-Reels endpoint.
 
 ### X (Twitter)
 1. Create a developer project/app in the X Developer Portal.
@@ -97,7 +103,13 @@ A provider returning zero results is not proof of a code failure: the API may no
 
 ## Important implementation boundaries
 
-- Search-index fallback is best-effort and not a guaranteed real-time trending feed.
+- SocialCrawl public search coverage depends on what the platforms expose; Facebook search is not a global trending feed.
 - YouTube Shorts and platform Reels are not consistently exposed as a distinct media type by every API. The UI detects known Reel/Short URL patterns and provider media metadata where available.
 - This project discovers video pages and metadata; it does not download or rehost protected media.
 - Do not scrape behind authentication, defeat rate limits, or download copyrighted content without authorization.
+
+## Facebook and Instagram public discovery
+
+SocialCrawl is the only public discovery provider for Facebook and Instagram. Instagram uses `/v1/instagram/reels/trending`, `/v1/instagram/search/reels`, and `/v1/instagram/search/popular`. The trending endpoint returns a small global batch; repeat discovery runs can yield overlapping results. Facebook uses `/v1/facebook/search/videos`, which returns public videos and Reels by keyword and supports cursor paging. It is search-ranked, not an official global Facebook trending feed. Facebook's plain search response omits upload dates and exact engagement counters; the app keeps dates unknown rather than paying for per-video enrichment by default. The adapter reads the documented `data.items[].post` structure, nested `post.content.thumbnail_url`, `post.content.media_urls`, `post.ext.media_type`, and top-level `pagination.next_cursor`.
+
+The app does not use a search-engine index as a Facebook/Instagram fallback. Failed SocialCrawl requests are surfaced in provider diagnostics instead of silently switching sources. Configure the same `SOCIALCRAWL_API_KEY` in backend, worker, and scheduler containers.

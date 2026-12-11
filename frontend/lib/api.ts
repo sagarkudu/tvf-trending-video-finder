@@ -10,6 +10,9 @@ export interface Video {
   category: string | null
   tags?: string[]
   published_at?: string | null
+  virality_status?: "viral_by_views" | "high_engagement" | "some_engagement" | "insufficient_data"
+  virality_evidence?: string
+  viral_score_basis?: string
   verified_view_count: number | null
   verified_like_count?: number | null
   verified_comment_count?: number | null
@@ -38,6 +41,7 @@ export interface DiscoveryResponse {
   last_fetched_at?: string | null
   persistence?: { enabled: boolean; success: boolean; saved_count: number; error?: string | null }
   source_results: Record<string, {success: boolean; count: number; error?: string | null}>
+  feed_balance?: Record<string, {reels_available: number; reels_selected: number; reels_target_met: boolean; reels_supply_sufficient: boolean; videos_available: number; videos_selected: number; videos_target_met: boolean; videos_supply_sufficient: boolean; minimum_per_type: number; maximum_per_type: number}>
 }
 export interface ProviderStatus {
   provider_name: string
@@ -66,6 +70,27 @@ export interface ProviderStatus {
 }
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000').replace(/\/$/, '')
+
+/** Route social CDN thumbnails through the API proxy so signed URLs that
+ * reject browser hotlink requests still render. Other providers keep their
+ * original image URL. */
+export function resolveThumbnailUrl(thumbnailUrl: string | null | undefined, platform?: string | null): string | null {
+  if (!thumbnailUrl) return null
+  try {
+    const parsed = new URL(thumbnailUrl)
+    const host = parsed.hostname.toLowerCase()
+    const socialPlatform = platform === "instagram" || platform === "facebook"
+    const socialCdn = ["cdninstagram.com", "fbcdn.net", "fbsbx.com"].some(
+      suffix => host === suffix || host.endsWith(`.${suffix}`),
+    )
+    if (socialPlatform && socialCdn && parsed.protocol === "https:") {
+      return `${API_URL}/api/v1/media/thumbnail?url=${encodeURIComponent(thumbnailUrl)}`
+    }
+    return thumbnailUrl
+  } catch {
+    return null
+  }
+}
 
 // Shared in-memory GET cache survives Next.js client-side route/tab navigation.
 // Concurrent callers for the same endpoint share one network request.
@@ -99,7 +124,7 @@ async function request<T>(
 
   const fetchPromise = (async () => {
     const controller = new AbortController()
-    const timeoutId = setTimeout(() => controller.abort(), 20_000)
+    const timeoutId = setTimeout(() => controller.abort(), 120_000)
     let response: Response
     try {
       response = await fetch(`${API_URL}${endpoint}`, {
@@ -112,7 +137,7 @@ async function request<T>(
       })
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {
-        throw new Error('Request timed out after 20 seconds. Partial provider failures are reported by the API; please retry.')
+        throw new Error('Request timed out after 120 seconds. The API may still be processing slow discovery providers; check provider status and retry.')
       }
       throw error
     } finally {
@@ -143,7 +168,7 @@ export const api = {
   // PostgreSQL is the durable cache for the discovery feed. Do not trust a
   // browser-process TTL cache here: route changes must always re-read the
   // persisted feed so refreshed Reels remain present after navigation/reload.
-  getTrending: (limit = 50, forceRefresh = false) => {
+  getTrending: (limit = 60, forceRefresh = false) => {
     const endpoint = `/api/v1/trending?limit=${limit}${forceRefresh ? '&refresh=true' : ''}`
     return request<DiscoveryResponse>(endpoint, {}, forceRefresh, true)
   },

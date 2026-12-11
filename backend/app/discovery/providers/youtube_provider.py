@@ -5,7 +5,7 @@ import logging
 import os
 from typing import List, Optional, Dict, Any
 from datetime import datetime
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse, parse_qs
 
 import httpx
 
@@ -116,6 +116,97 @@ class YouTubeProvider(VideoProvider):
         return ProviderResult(success=bool(final_videos), provider_name=self.provider_name,
                               videos=final_videos, total_found=len(final_videos),
                               error_message=None if final_videos else "YouTube returned no matching videos.")
+
+    @staticmethod
+    def extract_video_id(video: VideoInfo) -> Optional[str]:
+        """Extract a YouTube video ID from common permalink formats."""
+        metadata_id = (video.source_metadata or {}).get("video_id")
+        if isinstance(metadata_id, str) and metadata_id.strip():
+            return metadata_id.strip()
+        try:
+            parsed = urlparse(video.url)
+            host = (parsed.hostname or "").lower().removeprefix("www.")
+            if host == "youtu.be":
+                return parsed.path.strip("/").split("/")[0] or None
+            if host not in {"youtube.com", "m.youtube.com", "music.youtube.com"}:
+                return None
+            query_id = parse_qs(parsed.query).get("v", [None])[0]
+            if query_id:
+                return query_id
+            parts = [part for part in parsed.path.split("/") if part]
+            if len(parts) >= 2 and parts[0] in {"shorts", "embed", "live", "v"}:
+                return parts[1]
+        except (TypeError, ValueError):
+            return None
+        return None
+
+    async def enrich_external_youtube_videos(self, videos: List[VideoInfo]) -> int:
+        """Backfill official YouTube counters for videos discovered via RSS/search.
+
+        This is a single batched videos.list request (up to 50 IDs), avoiding the
+        common case where RSS contributes a YouTube URL but no engagement stats.
+        Metrics omitted by YouTube remain None; the method never fabricates them.
+        """
+        if not self.api_key or not videos:
+            return 0
+        targets = []
+        ids = []
+        for video in videos:
+            if str(video.platform or "").lower() != "youtube":
+                continue
+            metadata = video.source_metadata or {}
+            provider = str(metadata.get("provider") or "").lower()
+            if provider == "youtube" or metadata.get("metrics_source") == "youtube_data_api":
+                continue
+            if all(value is not None for value in (video.view_count, video.like_count, video.comment_count)):
+                continue
+            video_id = self.extract_video_id(video)
+            if video_id:
+                targets.append((video, video_id))
+                ids.append(video_id)
+        ids = list(dict.fromkeys(ids))[:50]
+        if not ids:
+            return 0
+
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                details = await self._fetch_video_details(client, ids)
+        except Exception as exc:
+            logger.warning("YouTube metadata enrichment failed: %s", exc)
+            return 0
+
+        details_by_id = {
+            str((detail.source_metadata or {}).get("video_id")): detail
+            for detail in details
+            if (detail.source_metadata or {}).get("video_id")
+        }
+        enriched = 0
+        for video, video_id in targets:
+            detail = details_by_id.get(video_id)
+            if detail is None:
+                continue
+            changed = False
+            for field in ("view_count", "like_count", "comment_count", "thumbnail_url", "published_at", "duration"):
+                if getattr(video, field, None) is None and getattr(detail, field, None) is not None:
+                    setattr(video, field, getattr(detail, field))
+                    changed = True
+            if changed:
+                metadata = dict(video.source_metadata or {})
+                detail_metadata = detail.source_metadata or {}
+                metadata["metadata_enriched_by"] = "youtube_data_api"
+                metadata["youtube_video_id"] = video_id
+                metadata["youtube_api_statistics"] = detail_metadata.get("statistics", {})
+                for source_key in (
+                    "view_count_source", "like_count_source", "comment_count_source",
+                    "published_at_source", "published_at_precision", "publication_date_verified",
+                ):
+                    if detail_metadata.get(source_key):
+                        metadata[source_key] = detail_metadata[source_key]
+                metadata["metrics_source"] = "youtube_data_api"
+                video.source_metadata = metadata
+                enriched += 1
+        logger.info("YouTube Data API enriched %s/%s external YouTube discovery results", enriched, len(targets))
+        return enriched
 
     def _mix_regular_and_shorts(
         self, regular_videos: List[VideoInfo], short_videos: List[VideoInfo], limit: int
@@ -355,7 +446,9 @@ class YouTubeProvider(VideoProvider):
                 platform="youtube",
                 published_at=published_at,
                 duration=duration,
-                view_count=int(statistics.get("viewCount", 0)) if statistics.get("viewCount") else None,
+                view_count=int(statistics.get("viewCount")) if statistics.get("viewCount") is not None else None,
+                like_count=int(statistics.get("likeCount")) if statistics.get("likeCount") is not None else None,
+                comment_count=int(statistics.get("commentCount")) if statistics.get("commentCount") is not None else None,
                 tags=snippet.get("tags", []),
                 category=self._map_category(snippet.get("categoryId")),
                 source_metadata={
@@ -365,6 +458,13 @@ class YouTubeProvider(VideoProvider):
                     "category_id": snippet.get("categoryId"),
                     "live_broadcast_content": snippet.get("liveBroadcastContent"),
                     "statistics": statistics,
+                    "published_at_source": "youtube_data_api" if published_at is not None else None,
+                    "published_at_precision": "exact" if published_at is not None else None,
+                    "publication_date_verified": published_at is not None,
+                    "metrics_source": "youtube_data_api",
+                    "view_count_source": "youtube_data_api" if statistics.get("viewCount") is not None else None,
+                    "like_count_source": "youtube_data_api" if statistics.get("likeCount") is not None else None,
+                    "comment_count_source": "youtube_data_api" if statistics.get("commentCount") is not None else None,
                 }
             )
         except Exception as e:

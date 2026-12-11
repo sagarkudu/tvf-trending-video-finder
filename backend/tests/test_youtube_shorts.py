@@ -73,3 +73,69 @@ def test_mix_returns_both_shorts_and_regular_videos_with_limit():
 
     assert len(mixed) == 10
     assert sum(bool(v.source_metadata.get("is_short")) for v in mixed) == 5
+
+
+
+def test_youtube_video_parser_maps_like_and_comment_counts():
+    from app.discovery.providers.youtube_provider import YouTubeProvider
+    provider = YouTubeProvider({"api_key": "test-key"})
+    video = provider._parse_video_item({
+        "id": "abcdefghijk",
+        "snippet": {"title": "Test video", "publishedAt": "2026-12-01T10:00:00Z",
+                    "thumbnails": {"high": {"url": "https://img.youtube.com/vi/abcdefghijk/hqdefault.jpg"}}},
+        "statistics": {"viewCount": "1000000", "likeCount": "45000", "commentCount": "1800"},
+        "contentDetails": {"duration": "PT2M"},
+    })
+    assert video is not None
+    assert video.view_count == 1000000
+    assert video.like_count == 45000
+    assert video.comment_count == 1800
+    assert video.source_metadata["metrics_source"] == "youtube_data_api"
+    assert video.source_metadata["published_at_source"] == "youtube_data_api"
+
+
+def test_youtube_video_parser_keeps_disabled_metrics_null():
+    from app.discovery.providers.youtube_provider import YouTubeProvider
+    provider = YouTubeProvider({"api_key": "test-key"})
+    video = provider._parse_video_item({"id": "abcdefghijk", "snippet": {"title": "Test video"},
+                                       "statistics": {"viewCount": "100"}, "contentDetails": {}})
+    assert video is not None
+    assert video.like_count is None
+    assert video.comment_count is None
+
+
+@pytest.mark.asyncio
+async def test_enrich_external_rss_youtube_item_with_official_statistics():
+    from datetime import datetime, timezone
+    provider = YouTubeProvider({"api_key": "test-key"})
+    item = VideoInfo(
+        title="RSS-discovered video", url="https://www.youtube.com/watch?v=external12345",
+        platform="youtube", published_at=datetime.now(timezone.utc),
+        source_metadata={"provider": "rss_feed"},
+    )
+    detail = VideoInfo(
+        title="Official details", url="https://www.youtube.com/watch?v=external12345",
+        platform="youtube", view_count=1000000, like_count=45000, comment_count=1800,
+        thumbnail_url="https://img.youtube.com/vi/external12345/hqdefault.jpg",
+        published_at=datetime.now(timezone.utc),
+        source_metadata={"provider": "youtube", "video_id": "external12345",
+                         "metrics_source": "youtube_data_api",
+                         "view_count_source": "youtube_data_api",
+                         "like_count_source": "youtube_data_api",
+                         "comment_count_source": "youtube_data_api"},
+    )
+    provider._fetch_video_details = AsyncMock(return_value=[detail])
+    enriched = await provider.enrich_external_youtube_videos([item])
+    assert enriched == 1
+    assert item.view_count == 1000000
+    assert item.like_count == 45000
+    assert item.comment_count == 1800
+    assert item.source_metadata["metrics_source"] == "youtube_data_api"
+    provider._fetch_video_details.assert_awaited_once()
+
+
+def test_extract_youtube_id_from_shorts_and_watch_urls():
+    assert YouTubeProvider.extract_video_id(VideoInfo(
+        title="Short", url="https://www.youtube.com/shorts/abc123", platform="youtube")) == "abc123"
+    assert YouTubeProvider.extract_video_id(VideoInfo(
+        title="Watch", url="https://youtu.be/xyz987", platform="youtube")) == "xyz987"

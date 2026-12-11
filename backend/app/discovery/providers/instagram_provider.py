@@ -55,18 +55,25 @@ class InstagramProvider(VideoProvider):
                     if not ids:
                         continue
                     hashtag_id = ids[0]["id"]
-                    media = await client.get(f"{self.base_url}/{hashtag_id}/recent_media", params={
-                        "user_id": self.user_id,
-                        "fields": "id,caption,media_type,media_product_type,media_url,permalink,thumbnail_url,timestamp,username,like_count,comments_count",
-                        "limit": min(limit, 50), "access_token": self.access_token})
-                    media.raise_for_status()
-                    for item in media.json().get("data", []):
-                        # Hashtag endpoint returns media of several types. The product is a video finder.
-                        if item.get("media_type") != "VIDEO" and item.get("media_product_type") != "REELS":
-                            continue
-                        video = self._parse_media(item, term)
-                        if video:
-                            found.append(video)
+                    # Combine recent and top-ranked hashtag media: recent_media
+                    # prioritizes freshness, while top_media surfaces stronger
+                    # hashtag engagement. Both are official hashtag-search edges.
+                    for edge in ("recent_media", "top_media"):
+                        media = await client.get(f"{self.base_url}/{hashtag_id}/{edge}", params={
+                            "user_id": self.user_id,
+                            "fields": "id,caption,media_type,media_product_type,media_url,permalink,thumbnail_url,timestamp,username,like_count,comments_count",
+                            "limit": min(limit, 50), "access_token": self.access_token})
+                        media.raise_for_status()
+                        for item in media.json().get("data", []):
+                            # Hashtag endpoints return photos and carousels too;
+                            # retain only video/Reels media.
+                            if item.get("media_type") != "VIDEO" and item.get("media_product_type") != "REELS":
+                                continue
+                            video = self._parse_media(item, term, discovery_edge=edge)
+                            if video:
+                                found.append(video)
+                            if len(found) >= limit:
+                                break
                         if len(found) >= limit:
                             break
                 except httpx.HTTPStatusError as exc:
@@ -84,7 +91,7 @@ class InstagramProvider(VideoProvider):
         return ProviderResult(success=False, provider_name=self.provider_name,
             error_message="; ".join(errors) if errors else "No public video/reel results returned for the configured hashtags. Check Instagram permissions and account eligibility.")
 
-    def _parse_media(self, item: Dict[str, Any], hashtag: str) -> Optional[VideoInfo]:
+    def _parse_media(self, item: Dict[str, Any], hashtag: str, discovery_edge: Optional[str] = None) -> Optional[VideoInfo]:
         permalink = item.get("permalink")
         if not permalink:
             return None
@@ -105,7 +112,15 @@ class InstagramProvider(VideoProvider):
             comment_count=item.get("comments_count"), tags=[hashtag],
             category=self._guess_category(caption),
             source_metadata={"provider": self.provider_name, "media_id": item.get("id"),
-                "media_type": item.get("media_type"), "media_product_type": item.get("media_product_type"), "metrics_source": "instagram_graph_api"})
+                "media_type": item.get("media_type"), "media_product_type": item.get("media_product_type"),
+                "discovery_edge": discovery_edge,
+                "published_at_source": "instagram_graph_api" if published is not None else None,
+                "publication_date_verified": published is not None,
+                "metrics_source": "instagram_graph_api",
+                "view_count_source": "instagram_graph_api" if item.get("view_count") is not None else None,
+                "like_count_source": "instagram_graph_api" if item.get("like_count") is not None else None,
+                "comment_count_source": "instagram_graph_api" if item.get("comments_count") is not None else None,
+                "published_at_precision": "exact" if published is not None else None})
 
     @staticmethod
     def _guess_category(text: str) -> str:

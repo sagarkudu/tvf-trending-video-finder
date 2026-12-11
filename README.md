@@ -5,12 +5,20 @@ ViralScope is a multi-source video discovery application. The dashboard reads fr
 ## Current implementation
 
 - FastAPI backend with live discovery, search, provider status, categories, video persistence and health endpoints.
-- Discovery providers for YouTube Data API v3, Instagram Graph API hashtag discovery, Facebook Page feed video posts, Reddit, RSS, search engine results, media/news sites and Playwright-based web indexing.
+- Discovery providers for YouTube Data API v3, SocialCrawl public Facebook/Instagram discovery, optional authorized Instagram Graph API hashtag discovery and Facebook Page feed video posts, Reddit, RSS, media/news and Playwright-based web indexing.
 - PostgreSQL persistence with provider provenance (`video_sources`) and historical metric snapshots.
 - Eight-agent workflow orchestrated with LangGraph: discovery, metadata, verification, content analysis, trend detection, ranking, quality assurance and intelligence/insights.
 - Optional OpenAI-backed insight generation. Without `OPENAI_API_KEY`, the insights agent uses deterministic, evidence-grounded rules.
 - Celery worker and Beat schedule for discovery, verification, metric refresh, scoring and daily insights.
 - Next.js dashboard pages use the live API client: Home, Trending, Search, Categories, Insights and Sources.
+
+## Balanced platform quota policy
+
+Trending defaults to a 60-item selection budget and targets 5–10 Reels/Shorts plus 5–10 standard videos for each of YouTube, Facebook and Instagram. The response `feed_balance` reports `*_available`, `*_selected`, `*_target_met`, and `*_supply_sufficient` for all three platforms, including zero-result platforms. The policy is a strict selection cap, not a promise that a provider can return five valid public videos for every bucket. A shortage is exposed instead of filling the gap with another platform or non-video content.
+
+### Recommended social discovery provider
+
+SocialCrawl is the native public-data provider for Facebook and Instagram. Instagram uses its documented Reels Trending, Search Reels, and Search Popular endpoints. Facebook uses documented Search Videos with cursor paging; SocialCrawl does not document a global Facebook trending feed, so Facebook results are topic/search-ranked public videos rather than an official global trend chart. No search-engine-index fallback is used for Facebook or Instagram. YouTube remains on the official YouTube Data API. Add `SOCIALCRAWL_API_KEY` to `.env`; Docker Compose passes it to backend, worker and scheduler. Facebook cursor paging is configurable with `SOCIALCRAWL_MAX_PAGES`. The integration is enabled when `SOCIALCRAWL_API_KEY` is configured; it replaces the former indexed-search fallback for these two platforms.
 
 ## Important platform limitations
 
@@ -195,16 +203,24 @@ This project runs Facebook in **third-party Page discovery mode**. Set `FACEBOOK
 
 The Sources page distinguishes `credentials_missing`, `no_public_targets`, `configured`, `permission_error`, `auth_error`, `target_error`, `connection_error`, and `no_results`. A configured token without any eligible third-party Page IDs is reported as `no_public_targets`, not as missing credentials. After a live discovery attempt, Meta Graph API error codes and a token-safe diagnostic message are exposed in provider status. Third-party Page content requires Meta Page Public Content Access approval where applicable. The Graph API does not provide a global Facebook trending feed, and this integration cannot bypass Meta app review or permissions.
 
-## Global Facebook discovery (public search index)
+## Public Facebook and Instagram discovery (SocialCrawl)
 
-ViralScope registers two separate Facebook sources:
+The `socialcrawl` provider is the only public discovery source for Facebook and Instagram. Instagram uses `/v1/instagram/reels/trending`, `/v1/instagram/search/reels`, and `/v1/instagram/search/popular`. Facebook uses `/v1/facebook/search/videos` with cursor pagination and no per-video `include=details` enrichment by default, avoiding unnecessary credit spend. Instagram exposes a native trending-Reels surface; Facebook's documented search endpoint returns keyword-ranked public videos and does not claim a global trending feed. Facebook search results can include both Reels and standard videos; the adapter classifies them from their permalink and media metadata.
 
-- `facebook_indexed`: searches worldwide public search-engine indexes for publicly indexed Facebook Watch/video/Reel URLs. It requires no Facebook token and no manually maintained Page ID list. Results are marked `discovery_method=public_search_index` and `data_access=public_search_result` so they remain distinguishable from Meta-verified Graph API data. Coverage depends on search-engine indexing; it is not exhaustive or guaranteed real-time, and engagement metrics are not verified by Meta.
-- `facebook`: optional Meta Graph API integration for specifically authorized Page feeds. It still requires a Meta access token, approved permissions and explicitly configured Page IDs. It does not provide global Facebook trending discovery.
-
-The indexed provider uses the existing public DuckDuckGo HTML search integration to retrieve indexed search results only. It does not crawl Facebook pages directly, bypass authentication, or access private/restricted content. No Facebook environment variables are required for `facebook_indexed`.
-
+Set `SOCIALCRAWL_API_KEY` in `.env`. Docker Compose passes it to backend, worker and scheduler. `SOCIALCRAWL_TIMEOUT`, `SOCIALCRAWL_MAX_RESULTS`, and `SOCIALCRAWL_MAX_PAGES` control request timeouts and paging. YouTube remains on the official YouTube Data API. The optional Meta Graph API integrations remain available only for explicitly authorized accounts/pages.
 
 ## Platform integrations
 
 See [PLATFORM_INTEGRATION_GUIDE.md](PLATFORM_INTEGRATION_GUIDE.md) for the nine-platform discovery matrix, credential setup, API limitations, and validation endpoints.
+### Latest social video quality controls
+
+Facebook and Instagram indexed results are included in the Trending feed only when the public result provides a direct Reel/video permalink, a thumbnail URL, a verifiable upload date within the latest window, and at least one source-reported engagement counter. Search-index crawl age alone is not treated as an upload date. Configure the defaults with:
+
+```env
+VIRAL_VIDEO_MAX_AGE_DAYS=30
+VIRAL_MIN_VIEW_COUNT=100000
+VIRAL_MIN_LIKE_COUNT=10000
+VIRAL_MIN_COMMENT_COUNT=1000
+```
+
+The Virality badge is evidence-based: the `Viral candidate` label requires the configured view threshold; `High engagement` uses the likes/comments thresholds. The numeric Trend signal is a heuristic ranking signal, not proof that a video is viral. Public Facebook/Instagram results may be omitted when those platforms do not expose upload dates, thumbnails, or engagement metrics.

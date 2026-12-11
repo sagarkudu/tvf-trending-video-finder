@@ -140,122 +140,61 @@ def test_discovery_uses_page_feed_for_video_attachments_only(monkeypatch):
     assert not any(url.endswith("/333/videos") for url in calls)
 
 
-def test_facebook_indexed_provider_requires_no_page_ids_or_meta_token():
-    from app.discovery.providers.facebook_indexed_search import FacebookIndexedSearchProvider
-    provider = FacebookIndexedSearchProvider({})
-    info = provider.get_source_information()
-    assert provider.provider_name == "facebook_indexed"
-    assert info["configured"] is True
-    assert info["requires_page_ids"] is False
-    assert info["requires_facebook_access_token"] is False
-    assert info["discovery_method"] == "public_search_index"
 
 
-def test_facebook_indexed_provider_marks_results_as_search_indexed():
-    from app.discovery.providers.facebook_indexed_search import FacebookIndexedSearchProvider
-    from app.models.source_provider_models import VideoInfo
-    provider = FacebookIndexedSearchProvider({})
-    video = VideoInfo(title="Public Facebook clip", url="https://www.facebook.com/watch/?v=123", platform="facebook")
-    metadata = dict(video.source_metadata or {})
-    metadata.update({
-        "provider": provider.provider_name,
-        "discovery_method": "public_search_index",
-        "data_access": "public_search_result",
-        "facebook_graph_api_verified": False,
-    })
-    video.source_metadata = metadata
-    assert video.source_metadata["provider"] == "facebook_indexed"
-    assert video.source_metadata["data_access"] == "public_search_result"
-    assert video.source_metadata["facebook_graph_api_verified"] is False
 
 
-def test_facebook_indexed_search_parses_only_facebook_video_results(monkeypatch):
-    from app.discovery.providers import facebook_indexed_search as indexed_module
-
-    class Response:
-        status_code = 200
-        text = '''<html><div class="result"><a class="result__a" href="https://www.facebook.com/watch/?v=123"><h2>Global public Facebook video</h2></a><a href="https://www.facebook.com/watch/?v=123">facebook.com</a><div class="result__snippet">Public indexed clip</div></div></html>'''
-        def raise_for_status(self):
-            return None
-
-    class Client:
-        def __init__(self, *args, **kwargs):
-            pass
-        async def __aenter__(self):
-            return self
-        async def __aexit__(self, *args):
-            return False
-        async def get(self, *args, **kwargs):
-            return Response()
-
-    monkeypatch.setattr(indexed_module.httpx, "AsyncClient", Client)
-    provider = indexed_module.FacebookIndexedSearchProvider({})
-    result = asyncio.run(provider.discover_videos(query="music", limit=5))
-    assert result.success is True
-    assert len(result.videos) == 1
-    assert result.videos[0].platform == "facebook"
-    assert result.videos[0].source_metadata["provider"] == "facebook_indexed"
-    assert result.videos[0].source_metadata["data_access"] == "public_search_result"
 
 
-def test_global_facebook_provider_status_is_separate_from_graph_api(monkeypatch):
-    from app.discovery.providers.facebook_indexed_search import FacebookIndexedSearchProvider
-    graph_provider = FacebookProvider({})
-    indexed_provider = FacebookIndexedSearchProvider({})
-
-    class Registry:
-        def get_all_providers(self):
-            return {"facebook": graph_provider, "facebook_indexed": indexed_provider}
-
-    monkeypatch.setattr(discovery_endpoint, "get_registry", lambda: Registry())
-    status = asyncio.run(discovery_endpoint.provider_status())
-    assert status["facebook"]["global_discovery_available"] is False
-    assert status["facebook_indexed"]["configured"] is True
-    assert status["facebook_indexed"]["requires_page_ids"] is False
-    assert status["facebook_indexed"]["discovery_scope"].startswith("Worldwide")
-    assert status["facebook_indexed"]["connection_state"] == "indexed_search_available"
 
 
-def test_facebook_indexed_url_validation_covers_common_public_video_routes():
-    from app.discovery.providers.facebook_indexed_search import FacebookIndexedSearchProvider
-    provider = FacebookIndexedSearchProvider({})
-    assert provider._is_facebook_video_url("https://www.facebook.com/watch/?v=123")
-    assert provider._is_facebook_video_url("https://www.facebook.com/sample.page/videos/123")
-    assert provider._is_facebook_video_url("https://www.facebook.com/reel/123")
-    assert provider._is_facebook_video_url("https://fb.watch/abc123/")
-    assert not provider._is_facebook_video_url("https://www.facebook.com/sample.page/posts/123")
-    assert not provider._is_facebook_video_url("https://example.com/watch/123")
 
 
-def test_facebook_indexed_search_uses_fallback_queries_until_results_found(monkeypatch):
-    from app.discovery.providers import facebook_indexed_search as indexed_module
-    calls = []
 
-    class Response:
-        status_code = 200
-        def __init__(self, text):
-            self.text = text
-        def raise_for_status(self):
-            return None
 
-    class Client:
-        def __init__(self, *args, **kwargs):
-            pass
-        async def __aenter__(self):
-            return self
-        async def __aexit__(self, *args):
-            return False
-        async def get(self, url, params):
-            calls.append(params["q"])
-            if "site:facebook.com/reel" in params["q"]:
-                return Response('<div class="result"><a class="result__a" href="https://www.facebook.com/reel/987"><h2>Public Reel result</h2></a><div class="result__snippet">Indexed public video</div></div>')
-            return Response('<html><body>No matching results</body></html>')
 
-    monkeypatch.setattr(indexed_module.httpx, "AsyncClient", Client)
-    provider = indexed_module.FacebookIndexedSearchProvider({})
-    result = asyncio.run(provider.discover_videos(query="music", limit=5))
-    assert result.success is True
-    assert len(result.videos) == 1
-    assert result.videos[0].url == "https://facebook.com/reel/987"
-    # The provider stops once a valid indexed result is found instead of making needless requests.
-    assert len(calls) == 2
+
+
+
+
+
+
+
+
+
+
+def test_facebook_graph_provider_maps_summary_like_and_comment_counts():
+    provider = FacebookProvider({"access_token": "token", "public_page_ids": ["333"]})
+    video = provider._parse_attachment(
+        {
+            "id": "333_123",
+            "message": "Public Facebook video",
+            "created_time": "2026-12-08T12:00:00+0000",
+            "permalink_url": "https://www.facebook.com/watch/?v=123",
+            "likes": {"summary": {"total_count": 1250}},
+            "comments": {"summary": {"total_count": 87}},
+        },
+        {"media_type": "video", "target": {"url": "https://www.facebook.com/watch/?v=123"},
+         "media": {"image": {"src": "https://cdn.example/fb.jpg"}}},
+        "333",
+    )
+    assert video is not None
+    assert video.like_count == 1250
+    assert video.comment_count == 87
+    assert video.view_count is None
+
+
+def test_facebook_graph_provider_uses_filtered_like_reaction_summary_when_likes_edge_is_missing():
+    provider = FacebookProvider({"access_token": "token", "public_page_ids": ["333"]})
+    video = provider._parse_attachment(
+        {"id": "333_124", "message": "Page Reel", "created_time": "2026-12-08T12:00:00+0000",
+         "reactions": {"summary": {"total_count": 830}},
+         "comments": {"summary": {"total_count": 44}}},
+        {"media_type": "video", "target": {"url": "https://www.facebook.com/watch/?v=124"}},
+        "333",
+    )
+    assert video is not None
+    assert video.like_count == 830
+    assert video.comment_count == 44
+
+

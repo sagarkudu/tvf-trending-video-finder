@@ -56,3 +56,8 @@
 .provider-card{padding:22px}.provider-card h3{font-size:16px}.provider-description{font-size:12px;min-height:42px;line-height:1.7}.provider-facts span{font-size:10px}.provider-facts strong{font-size:12px}.provider-note{padding:15px}.provider-note-title{font-size:12px}.provider-note>p,.provider-setup{font-size:11px;line-height:1.75}.provider-setup-block{font-size:11px;padding:12px}.facebook-last-error{font-size:11px;padding:13px}.provider-card-footer .secondary-button{font-size:11px;padding:10px 13px}
 .provider-facts.compact{grid-template-columns:repeat(3,minmax(0,1fr))}
 @media(max-width:640px){.provider-facts.compact{grid-template-columns:repeat(2,minmax(0,1fr))}.provider-card{padding:17px}}
+
+/* Evidence-based popularity labels; the numeric trend signal is not a virality claim. */
+.video-detail-row .virality-indicator{font-size:9px;font-weight:800;letter-spacing:.1px;padding:3px 7px;border-radius:999px;border:1px solid transparent}
+.video-detail-row .virality-indicator.viral{color:#ffd8a8;background:#ff8a2b18;border-color:#ff9a3d45}
+.video-detail-row .virality-indicator.engaged{color:#a8f0d5;background:#2ac69a15;border-color:#2ac69a40}

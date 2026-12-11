@@ -50,7 +50,7 @@ class FacebookProvider(VideoProvider):
         )
         # Keep the optional Graph API provider out of global discovery unless
         # explicit authorized Page targets are configured. Global indexed
-        # discovery is handled by facebook_indexed and needs no Page IDs.
+        # Public discovery is handled by SocialCrawl; this provider is only for authorized Graph API Pages.
         self.is_active = bool(self.access_token and self.page_ids)
         self.last_error_code: Optional[int] = None
         self.last_error_type: Optional[str] = None
@@ -98,7 +98,7 @@ class FacebookProvider(VideoProvider):
                     response = await client.get(
                         f"{self.base_url}/{page_id}/feed",
                         params={
-                            "fields": "id,message,created_time,permalink_url,attachments{media_type,type,target,url,media,subattachments}",
+                            "fields": "id,message,created_time,permalink_url,likes.limit(0).summary(true),reactions.type(LIKE).limit(0).summary(true),comments.limit(0).summary(true),attachments{media_type,type,target,url,media,subattachments}",
                             "limit": min(max(limit, 1), 100),
                             "access_token": self.access_token,
                         },
@@ -209,6 +209,8 @@ class FacebookProvider(VideoProvider):
             creator_name=f"Facebook Page {page_id}",
             platform="facebook",
             published_at=self._parse_created(item.get("created_time")),
+            like_count=self._summary_count(item.get("likes")) or self._summary_count(item.get("reactions")),
+            comment_count=self._summary_count(item.get("comments")),
             tags=[],
             category="other",
             source_metadata={
@@ -243,6 +245,17 @@ class FacebookProvider(VideoProvider):
         image = media.get("image") or {}
         created = self._parse_created(post.get("created_time"))
         message = post.get("message") or "Facebook video"
+        likes = self._summary_count(post.get("likes")) or self._summary_count(post.get("reactions"))
+        comments = self._summary_count(post.get("comments"))
+        views = None
+        for candidate in (attachment.get("video_view_count"), attachment.get("video_views"),
+                          post.get("video_view_count"), post.get("video_views")):
+            try:
+                if candidate is not None:
+                    views = int(candidate)
+                    break
+            except (TypeError, ValueError):
+                continue
         return VideoInfo(
             title=message.splitlines()[0][:200],
             description=message[:2000] or None,
@@ -251,6 +264,9 @@ class FacebookProvider(VideoProvider):
             creator_name=f"Facebook Page {page_id}",
             platform="facebook",
             published_at=created,
+            view_count=views,
+            like_count=likes,
+            comment_count=comments,
             tags=[],
             category="other",
             source_metadata={
@@ -260,8 +276,22 @@ class FacebookProvider(VideoProvider):
                 "attachment_type": attachment.get("media_type") or attachment.get("type"),
                 "is_video": True,
                 "metrics_source": "facebook_graph_api",
+                "view_count_source": "facebook_graph_api" if views is not None else None,
+                "like_count_source": "facebook_graph_api" if likes is not None else None,
+                "comment_count_source": "facebook_graph_api" if comments is not None else None,
             },
         )
+
+    @staticmethod
+    def _summary_count(connection: Any) -> Optional[int]:
+        if not isinstance(connection, dict):
+            return None
+        summary = connection.get("summary") or {}
+        value = summary.get("total_count")
+        try:
+            return int(value) if value is not None else None
+        except (TypeError, ValueError):
+            return None
 
     async def fetch_video_metadata(self, video_url: str) -> Optional[VideoInfo]:
         return None

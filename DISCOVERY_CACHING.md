@@ -28,14 +28,18 @@ Ensure the `scheduler` and `worker` services are running; Beat only enqueues the
 
 ## Reels and platform limitations
 
-Instagram and Facebook indexed-search providers discover publicly indexed Reel/video URLs. Their coverage depends on search-engine indexing and is not a complete real-time platform feed. The authorized Instagram Graph API provider only returns media exposed to the configured professional account and permissions. The Facebook Graph API provider reads eligible video attachments from configured authorized Page feeds; Meta does not expose a generally readable Page Reels discovery edge through this implementation.
+SocialCrawl is the public discovery provider for Facebook and Instagram. Instagram uses its dedicated trending-Reels endpoint and topic search. Facebook uses public video search with cursor paging; this is keyword-ranked discovery, not a global Facebook trending feed. The optional Graph API integrations remain scoped to authorized accounts and Pages.
 
-The database serializer retains provider-specific media metadata, including `media_type`, `media_product_type`, and discovery method, so the Reels/Videos filter can classify persisted records after reload.
+The database serializer retains provider-specific media metadata, including `media_type`, `media_product_type`, and discovery method, so the Reels/Videos filter can classify persisted records after reload. Records sourced only from the retired Facebook/Instagram indexed providers are excluded from the database-backed feed.
 
 ## Verification
 
-Backend tests: `python -m pytest -q` (69 passed in the updated project snapshot).
+Backend tests: `python -m pytest -q` (92 passed in this project snapshot).
 
 ## YouTube Shorts discovery
 
 The YouTube provider runs a separate `search.list` pass for Shorts candidates in addition to the standard `mostPopular` chart. It requests short-duration results for the configured `YOUTUBE_REGION_CODE`, fetches details, excludes items longer than 180 seconds, and stores qualifying results with `content_type=short`, `media_type=SHORT`, and a `/shorts/{videoId}` permalink. The provider mixes Shorts and regular videos in the returned limit so the standard trending chart cannot crowd all Shorts out of the feed. YouTube Data API does not expose a definitive vertical-orientation/Shorts flag, so this is a best-effort classification based on Shorts search results and duration, not a guarantee of complete Shorts coverage.
+
+## Facebook and Instagram public discovery provider
+
+SocialCrawl is the only public Facebook/Instagram discovery provider. Instagram uses Trending Reels, Search Reels and Search Popular; Facebook uses Search Videos with cursor paging. Facebook search is keyword-ranked, not a global platform trending feed. The adapter uses the documented response envelope (`data.items[].post` and top-level `pagination`) and avoids `include=details` by default because that adds a per-video credit charge. No search-engine fallback is used.

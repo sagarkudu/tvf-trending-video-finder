@@ -111,6 +111,16 @@ def run_discovery_pipeline(self, category: str = None, limit: int = 50):
                         video.verified_like_count = video_info.like_count
                     if video_info.comment_count is not None:
                         video.verified_comment_count = video_info.comment_count
+                    # Backfill classifications and media metadata on existing rows
+                    # discovered before SocialCrawl category normalization existed.
+                    if video_info.category:
+                        video.category = video_info.category
+                    if video_info.tags:
+                        video.tags = video_info.tags
+                    if video_info.thumbnail_url and not video.thumbnail_url:
+                        video.thumbnail_url = video_info.thumbnail_url
+                    if video_info.creator_name and not video.creator_name:
+                        video.creator_name = video_info.creator_name
 
                 for source_index, (provider_name, source_video) in enumerate(videos_by_url.get(video_info.url.rstrip("/"), [])):
                     exists = db.query(VideoSource).filter(

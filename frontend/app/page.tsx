@@ -30,7 +30,7 @@ export default function HomePage() {
   const load = async (forceRefresh = false) => {
     setLoading(true); setError("");
     try {
-      const [feed, cats, insightRows, providerRows] = await Promise.all([api.getTrending(50, forceRefresh), api.getCategories(), api.getInsights(), api.getSources()]);
+      const [feed, cats, insightRows, providerRows] = await Promise.all([api.getTrending(60, forceRefresh), api.getCategories(), api.getInsights(), api.getSources()]);
       setVideos(feed.videos || []); setCategories(cats || []); setInsights(insightRows || []); setSources(providerRows || {});
       if (feed.persistence && !feed.persistence.success) {
         setError(`Discovery results could not be saved to the database: ${feed.persistence.error || "unknown database error"}. Showing previously saved results`);

@@ -9,7 +9,7 @@ router = APIRouter()
 
 @router.get("/trending")
 async def get_trending_videos(
-    limit: int = Query(30, ge=1, le=100),
+    limit: int = Query(60, ge=1, le=100),
     refresh: bool = Query(False, description="Force a fresh provider fetch and persist results"),
     db: Session = Depends(get_db),
 ):

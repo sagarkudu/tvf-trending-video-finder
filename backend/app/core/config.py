@@ -43,6 +43,7 @@ class Settings:
     INSTAGRAM_HASHTAGS: list = [x.strip().lstrip("#") for x in os.getenv("INSTAGRAM_HASHTAGS", "viral,trending,reels").split(",") if x.strip()]
     FACEBOOK_PAGE_IDS: list = [x.strip() for x in os.getenv("FACEBOOK_PAGE_IDS", os.getenv("FACEBOOK_PAGE_ID", "")).split(",") if x.strip()]
     YOUTUBE_REGION_CODE: str = os.getenv("YOUTUBE_REGION_CODE", "IN")
+    SOCIALCRAWL_API_KEY: str = os.getenv("SOCIALCRAWL_API_KEY", "")
 
     # Platform API Keys
     YOUTUBE_API_KEY: str = os.getenv("YOUTUBE_API_KEY", "")
@@ -85,6 +86,12 @@ class Settings:
 
     # Provider Configuration
     PROVIDER_CONFIG: dict = {
+        "socialcrawl": {
+            "api_key": os.getenv("SOCIALCRAWL_API_KEY", ""),
+            "timeout": float(os.getenv("SOCIALCRAWL_TIMEOUT", "36")),
+            "max_results": int(os.getenv("SOCIALCRAWL_MAX_RESULTS", "50")),
+            "max_pages": int(os.getenv("SOCIALCRAWL_MAX_PAGES", "3")),
+        },
         "youtube": {
             "api_key": os.getenv("YOUTUBE_API_KEY", ""),
             "region_code": os.getenv("YOUTUBE_REGION_CODE", "IN"),
@@ -102,11 +109,6 @@ class Settings:
             ],
             "time_filter": "day",
             "limit_per_subreddit": 5,
-        },
-        "facebook_indexed": {
-            "timeout": 7,
-            "max_results": 30,
-            "own_page_ids": [x.strip() for x in os.getenv("FACEBOOK_OWN_PAGE_IDS", os.getenv("FACEBOOK_PAGE_ID", "")).split(",") if x.strip()],
         },
         "instagram": {
             "access_token": os.getenv("INSTAGRAM_ACCESS_TOKEN", ""),

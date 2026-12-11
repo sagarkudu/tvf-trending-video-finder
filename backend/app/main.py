@@ -22,6 +22,7 @@ from app.api.v1.endpoints import (
     discovery,
     sources,
     workflow,
+    media,
 )
 
 @asynccontextmanager
@@ -112,6 +113,7 @@ app.include_router(insights.router, prefix=settings.API_V1_STR, tags=["insights"
 app.include_router(discovery.router, prefix=settings.API_V1_STR, tags=["discovery"])
 app.include_router(sources.router, prefix=settings.API_V1_STR, tags=["sources"])
 app.include_router(workflow.router, prefix=settings.API_V1_STR, tags=["workflow"])
+app.include_router(media.router, prefix=settings.API_V1_STR, tags=["media"])
 
 if __name__ == "__main__":
     import uvicorn
