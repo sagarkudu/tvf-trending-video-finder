@@ -22,6 +22,18 @@ export interface Video {
   trending_rank: number | null
   status?: string
   source_metadata?: Record<string, unknown>
+  first_trending_at?: string
+  last_trending_at?: string
+  appearances?: number
+  best_rank?: number
+  latest_rank?: number
+  trend_history?: Array<{date: string; rank: number; score: number | null; reason: string | null}>
+}
+export interface TrendingArchiveResponse {
+  items: Video[]
+  count: number
+  filters: {period: string; start_date: string; end_date: string; platform?: string | null; category?: string | null; limit: number}
+  generated_at: string
 }
 export interface AIInsight {
   id: number
@@ -89,6 +101,27 @@ export function resolveThumbnailUrl(thumbnailUrl: string | null | undefined, pla
     return thumbnailUrl
   } catch {
     return null
+  }
+}
+
+
+/** Ordered thumbnail candidates. YouTube's maxres image is optional and often 404s. */
+export function getThumbnailCandidates(thumbnailUrl: string | null | undefined, platform?: string | null): string[] {
+  const resolved = resolveThumbnailUrl(thumbnailUrl, platform)
+  if (!resolved) return []
+  if (String(platform || "").toLowerCase() !== "youtube") return [resolved]
+  try {
+    const parsed = new URL(resolved)
+    if (!/i\.ytimg\.com$/i.test(parsed.hostname)) return [resolved]
+    const match = parsed.pathname.match(/^\/vi(?:_webp)?\/([^/]+)\/(?:maxresdefault|sddefault|hqdefault|mqdefault)\.(?:jpg|webp)$/i)
+    if (!match) return [resolved]
+    const videoId = match[1]
+    const base = `https://i.ytimg.com/vi/${videoId}/`
+    return ["maxresdefault.jpg", "sddefault.jpg", "hqdefault.jpg", "mqdefault.jpg"]
+      .map(name => `${base}${name}`)
+      .filter((url, index, all) => all.indexOf(url) === index)
+  } catch {
+    return [resolved]
   }
 }
 
@@ -171,6 +204,14 @@ export const api = {
   getTrending: (limit = 60, forceRefresh = false) => {
     const endpoint = `/api/v1/trending?limit=${limit}${forceRefresh ? '&refresh=true' : ''}`
     return request<DiscoveryResponse>(endpoint, {}, forceRefresh, true)
+  },
+  getTrendingArchive: (period: string, startDate?: string, endDate?: string, limit = 50) => {
+    const params = new URLSearchParams({period, limit: String(limit)})
+    if (period === "custom" && startDate && endDate) {
+      params.set("start_date", startDate)
+      params.set("end_date", endDate)
+    }
+    return request<TrendingArchiveResponse>(`/api/v1/trending/archive?${params.toString()}`, {}, false, true)
   },
   clearCache: (endpoint?: string) => {
     if (endpoint) {

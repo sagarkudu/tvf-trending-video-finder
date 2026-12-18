@@ -1,6 +1,7 @@
 """Celery application configuration for background tasks."""
 
 from celery import Celery
+from celery.schedules import crontab
 import os
 from app.core.config import settings
 
@@ -22,7 +23,7 @@ celery_app.conf.update(
     task_serializer="json",
     accept_content=["json"],
     result_serializer="json",
-    timezone="UTC",
+    timezone="Asia/Kolkata",
     enable_utc=True,
     task_track_started=True,
     task_time_limit=3600,  # 1 hour
@@ -30,9 +31,14 @@ celery_app.conf.update(
     worker_max_tasks_per_child=100,
     result_expires=86400,  # 24 hours
     beat_schedule={
-        "discover-trending-videos": {
+        "discover-trending-videos-daily": {
             "task": "app.workers.tasks.discovery.run_discovery_pipeline",
-            "schedule": max(60, int(os.getenv("DISCOVERY_INTERVAL_SECONDS", "900"))),  # Default every 15 minutes
+            "schedule": crontab(hour=int(os.getenv("DISCOVERY_DAILY_HOUR", "8")), minute=int(os.getenv("DISCOVERY_DAILY_MINUTE", "30"))),
+            "kwargs": {"limit": int(os.getenv("DISCOVERY_DAILY_LIMIT", "100"))},
+        },
+        "prune-expired-video-archive-daily": {
+            "task": "app.workers.tasks.discovery.expire_stale_videos",
+            "schedule": crontab(hour=(int(os.getenv("DISCOVERY_DAILY_HOUR", "8")) + 1) % 24, minute=0),
         },
         "verify-pending-videos": {
             "task": "app.workers.tasks.verification.verify_pending_videos",

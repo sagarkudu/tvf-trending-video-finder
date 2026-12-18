@@ -61,3 +61,7 @@
 .video-detail-row .virality-indicator{font-size:9px;font-weight:800;letter-spacing:.1px;padding:3px 7px;border-radius:999px;border:1px solid transparent}
 .video-detail-row .virality-indicator.viral{color:#ffd8a8;background:#ff8a2b18;border-color:#ff9a3d45}
 .video-detail-row .virality-indicator.engaged{color:#a8f0d5;background:#2ac69a15;border-color:#2ac69a40}
+
+/* Historical trending archive filters */
+.archive-filter-bar{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:0 0 18px;padding:13px 14px;border:1px solid var(--border);border-radius:13px;background:#141d30}.archive-filter-label{display:inline-flex;align-items:center;gap:7px;color:#c8c0ff;font-size:12px;font-weight:750;margin-right:auto}.archive-select,.archive-date{min-height:38px;padding:8px 11px;border:1px solid #35415c;border-radius:9px;background:#0f1728;color:#e6eaff;font-size:12px;outline:none}.archive-select:focus,.archive-date:focus{border-color:#8b7cff;box-shadow:0 0 0 3px #8b7cff20}.archive-custom-range{display:flex;align-items:center;gap:10px}.archive-custom-range label{display:flex;align-items:center;gap:6px;color:#aab5c9;font-size:11px}.archive-date{color-scheme:dark}
+@media(max-width:640px){.archive-filter-bar{align-items:stretch}.archive-filter-label{width:100%}.archive-select{width:100%}.archive-custom-range{width:100%;flex-direction:column;align-items:stretch}.archive-custom-range label{justify-content:space-between}.archive-date{flex:1;min-width:0}.archive-filter-bar>.secondary-button{width:100%}}

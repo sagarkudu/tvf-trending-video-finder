@@ -43,21 +43,16 @@ def test_own_pages_are_filtered_from_third_party_targets(monkeypatch):
     assert provider.connection_state == "configured"
 
 
-def test_status_reports_no_public_targets_not_missing_credentials(monkeypatch):
-    clear_facebook_env(monkeypatch)
-    provider = FacebookProvider({"access_token": "test-token", "own_page_ids": ["111"]})
+def test_facebook_graph_provider_is_not_registered_in_runtime(monkeypatch):
+    from app.discovery.providers import register_all_providers
+    from app.discovery.providers.registry import ProviderRegistry
+    from app.core.config import settings
 
-    class Registry:
-        def get_all_providers(self):
-            return {"facebook": provider}
-
-    monkeypatch.setattr(discovery_endpoint, "get_registry", lambda: Registry())
-    status = asyncio.run(discovery_endpoint.provider_status())["facebook"]
-    assert status["configured"] is False
-    assert status["connection_state"] == "no_public_targets"
-    assert status["required_configuration"] == "FACEBOOK_PUBLIC_PAGE_IDS (approved third-party Page IDs)"
-    assert status["target_count"] == 0
-
+    registry = ProviderRegistry()
+    register_all_providers(registry, config=settings.PROVIDER_CONFIG)
+    assert "facebook" not in registry.get_all_providers()
+    assert "instagram" not in registry.get_all_providers()
+    assert "socialcrawl" in registry.get_all_providers()
 
 def test_graph_permission_error_is_classified():
     provider = FacebookProvider({"access_token": "test-token", "public_page_ids": ["333"]})

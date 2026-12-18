@@ -60,8 +60,10 @@ def verify_pending_videos(self, limit: int = 20):
 
         logger.info(f"Verification complete: {verified_count} verified, {partial_count} partial, {rejected_count} rejected")
 
-        # Trigger scoring update if we have verified videos
-        if verified_count > 0:
+        # Both fully and partially verified videos are eligible for ranking.
+        # Trigger scoring for either outcome so successful discovery can produce
+        # a historical snapshot even when providers cannot supply every check.
+        if verified_count > 0 or partial_count > 0:
             from app.workers.tasks.scoring import update_all_viral_scores
             update_all_viral_scores.delay()
 

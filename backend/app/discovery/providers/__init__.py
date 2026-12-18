@@ -43,14 +43,6 @@ from app.discovery.providers.reddit_provider import (
     RedditProvider,
     register_reddit_provider as register_reddit_api_provider,
 )
-from app.discovery.providers.instagram_provider import (
-    InstagramProvider,
-    register_instagram_provider,
-)
-from app.discovery.providers.facebook_provider import (
-    FacebookProvider,
-    register_facebook_provider,
-)
 from app.discovery.providers.socialcrawl_provider import SocialCrawlProvider, register_socialcrawl_provider
 from app.discovery.providers.additional_platforms import (
     DailymotionProvider, VimeoProvider, XProvider, PinterestProvider, LinkedInProvider,
@@ -84,10 +76,6 @@ __all__ = [
     # Platform API providers (Phase 1: YouTube, Instagram, Facebook, Reddit)
     "YouTubeProvider",
     "register_youtube_provider",
-    "InstagramProvider",
-    "register_instagram_provider",
-    "FacebookProvider",
-    "register_facebook_provider",
     "RedditProvider",
     "register_reddit_api_provider",
     "DailymotionProvider", "VimeoProvider", "XProvider", "PinterestProvider", "LinkedInProvider",
@@ -123,8 +111,6 @@ def register_all_providers(registry, config: dict = None):
     # and operators can see the required setup for each integration.
     register_youtube_provider(registry, config)
     register_reddit_api_provider(registry, config)
-    register_instagram_provider(registry, config)
-    register_facebook_provider(registry, config)
     register_additional_platform_providers(registry, config)
     # Public Facebook and Instagram discovery uses SocialCrawl only.
     register_socialcrawl_provider(registry, config)

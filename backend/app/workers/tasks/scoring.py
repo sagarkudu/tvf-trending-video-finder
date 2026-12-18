@@ -34,9 +34,13 @@ def update_all_viral_scores(self, limit: int = 100):
 
     try:
         # Get all verified videos
+        # Partially verified records are still useful trend candidates when their
+        # source URL and metadata have been checked. Excluding them meant that
+        # platforms whose providers cannot satisfy every verification signal
+        # never entered the historical ranking archive.
         videos = db.query(Video).filter(
-            Video.status == VideoStatus.VERIFIED
-        ).limit(limit).all()
+            Video.status.in_([VideoStatus.VERIFIED, VideoStatus.PARTIALLY_VERIFIED])
+        ).order_by(Video.updated_at.desc(), Video.created_at.desc()).limit(limit).all()
 
         logger.info(f"Updating viral scores for {len(videos)} verified videos")
 
@@ -100,15 +104,22 @@ def update_all_viral_scores(self, limit: int = 100):
                 logger.error(f"Scoring failed for video {video.id}: {e}")
 
         # Rank videos and update trending
-        ranked_video_ids = rank_videos_by_score(videos, scores, limit=10)
+        ranked_video_ids = rank_videos_by_score(videos, scores, limit=50)
 
         # Clear old rankings for today
-        today = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
-        db.query(TrendingRanking).filter(
-            TrendingRanking.rank_date >= today
-        ).delete()
+        from datetime import timezone
+        from zoneinfo import ZoneInfo
+        today_ist = datetime.now(ZoneInfo("Asia/Kolkata")).replace(hour=0, minute=0, second=0, microsecond=0)
+        today = today_ist.astimezone(timezone.utc).replace(tzinfo=None)
+        # Never erase a valid snapshot when a scoring cycle has no eligible
+        # candidates (for example, while verification is still running).
+        if ranked_video_ids:
+            db.query(TrendingRanking).filter(
+                TrendingRanking.rank_date >= today
+            ).delete(synchronize_session=False)
 
-        # Create new rankings
+        # Create the latest snapshot for today. The archive retains previous
+        # calendar days; only today's provisional ranking is replaced.
         for position, video_id in enumerate(ranked_video_ids, 1):
             video = next(v for v in videos if v.id == video_id)
             score_data = scores.get(video_id)

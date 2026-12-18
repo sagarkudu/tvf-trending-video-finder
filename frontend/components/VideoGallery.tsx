@@ -19,6 +19,8 @@ interface Video {
   ranking_position: number | null
   verification_confidence: number
   trending_rank: number | null
+  appearances?: number
+  best_rank?: number
 }
 
 interface VideoGalleryProps {
@@ -55,16 +57,37 @@ export function VideoGallery({
     return () => window.removeEventListener("resize", update)
   }, [cardsToShow.desktop, cardsToShow.tablet, cardsToShow.mobile])
 
-  const pageCount = Math.max(1, Math.ceil(videos.length / visibleCards))
+  const uniqueVideos = useMemo(() => {
+    const seen = new Set<string>()
+    return videos.filter(video => {
+      const raw = String(video.original_url || "").trim()
+      if (!raw) return false
+      let identity = raw.toLowerCase().replace(/\/$/, "")
+      try {
+        const parsed = new URL(raw)
+        const host = parsed.hostname.toLowerCase().replace(/^www\./, "")
+        const youtubeId = host === "youtu.be"
+          ? parsed.pathname.split("/").filter(Boolean)[0]
+          : host.endsWith("youtube.com")
+            ? parsed.searchParams.get("v") || parsed.pathname.match(/^\/(?:shorts|live|embed)\/([^/]+)/)?.[1]
+            : null
+        if (youtubeId) identity = `youtube:${youtubeId.toLowerCase()}`
+      } catch { /* Keep normalized raw URL as identity. */ }
+      if (seen.has(identity)) return false
+      seen.add(identity)
+      return true
+    })
+  }, [videos])
+  const pageCount = Math.max(1, Math.ceil(uniqueVideos.length / visibleCards))
   const currentPage = Math.min(Math.max(0, page), Math.max(0, pageCount - 1))
   const visibleVideos = useMemo(
-    () => videos.slice(currentPage * visibleCards, (currentPage + 1) * visibleCards),
-    [videos, currentPage, visibleCards],
+    () => uniqueVideos.slice(currentPage * visibleCards, (currentPage + 1) * visibleCards),
+    [uniqueVideos, currentPage, visibleCards],
   )
 
   useEffect(() => {
     setPage(0)
-  }, [videos])
+  }, [uniqueVideos])
   useEffect(() => {
     if (!autoPlay || !isPlaying || isHovered || pageCount <= 1) return
     const timer = window.setInterval(() => setPage(p => (p + 1) % pageCount), autoPlayInterval)
@@ -74,7 +97,7 @@ export function VideoGallery({
   const previous = useCallback(() => setPage(p => (p - 1 + pageCount) % pageCount), [pageCount])
   const next = useCallback(() => setPage(p => (p + 1) % pageCount), [pageCount])
 
-  if (!videos.length) {
+  if (!uniqueVideos.length) {
     return <div className="empty-state gallery-empty" role="status"><div className="empty-icon">📭</div><strong>No videos in this view yet</strong><p>Try another category, refresh discovery, or check the connected source permissions.</p></div>
   }
 

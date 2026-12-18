@@ -49,9 +49,8 @@ export default function HomePage() {
     return result;
   }, [videos, category, contentType]);
 
-  // Home and Trending read the same persisted 50-item window. Apply the selected
-  // content filter before limiting the Home preview so Reels are not hidden
-  // merely because they fall outside the first 30 unfiltered rows.
+  // Home is intentionally a 30-item preview of the latest discovery feed.
+  // Historical Trending uses daily ranking snapshots through /trending/archive.
   const previewVideos = useMemo(() => filteredVideos.slice(0, 30), [filteredVideos]);
 
   const providerList = Object.entries(sources);
@@ -91,7 +90,7 @@ export default function HomePage() {
       <div>
         <div className="section-kicker">Discovery feed</div>
         <h2>Trending right now</h2>
-        <p>Latest 30 saved results · Trending shows up to 50 results from the same discovery store</p>
+        <p>Latest 30 saved discovery results · Trending shows up to 50 historically ranked videos</p>
       </div>
       <div className="heading-actions">
         <button className="secondary-button" onClick={() => void load(true)} disabled={loading}>

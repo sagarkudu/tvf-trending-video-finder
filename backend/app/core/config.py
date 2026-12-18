@@ -38,10 +38,6 @@ class Settings:
     # API Keys
     OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY", "")
     SECRET_KEY: str = os.getenv("SECRET_KEY", "")
-    META_GRAPH_API_VERSION: str = os.getenv("META_GRAPH_API_VERSION", "v27.0")
-    INSTAGRAM_USER_ID: str = os.getenv("INSTAGRAM_USER_ID", "")
-    INSTAGRAM_HASHTAGS: list = [x.strip().lstrip("#") for x in os.getenv("INSTAGRAM_HASHTAGS", "viral,trending,reels").split(",") if x.strip()]
-    FACEBOOK_PAGE_IDS: list = [x.strip() for x in os.getenv("FACEBOOK_PAGE_IDS", os.getenv("FACEBOOK_PAGE_ID", "")).split(",") if x.strip()]
     YOUTUBE_REGION_CODE: str = os.getenv("YOUTUBE_REGION_CODE", "IN")
     SOCIALCRAWL_API_KEY: str = os.getenv("SOCIALCRAWL_API_KEY", "")
 
@@ -51,14 +47,6 @@ class Settings:
     REDDIT_CLIENT_SECRET: str = os.getenv("REDDIT_CLIENT_SECRET", "")
     REDDIT_USERNAME: str = os.getenv("REDDIT_USERNAME", "")
     REDDIT_PASSWORD: str = os.getenv("REDDIT_PASSWORD", "")
-    INSTAGRAM_ACCESS_TOKEN: str = os.getenv("INSTAGRAM_ACCESS_TOKEN", "")
-    INSTAGRAM_BASIC_DISPLAY_TOKEN: str = os.getenv("INSTAGRAM_BASIC_DISPLAY_TOKEN", "")
-    INSTAGRAM_APP_ID: str = os.getenv("INSTAGRAM_APP_ID", "")
-    INSTAGRAM_APP_SECRET: str = os.getenv("INSTAGRAM_APP_SECRET", "")
-    FACEBOOK_ACCESS_TOKEN: str = os.getenv("FACEBOOK_ACCESS_TOKEN", "")
-    FACEBOOK_APP_ID: str = os.getenv("FACEBOOK_APP_ID", "")
-    FACEBOOK_APP_SECRET: str = os.getenv("FACEBOOK_APP_SECRET", "")
-    FACEBOOK_PAGE_ID: str = os.getenv("FACEBOOK_PAGE_ID", "")
     X_BEARER_TOKEN: str = os.getenv("X_BEARER_TOKEN", "")
     VIMEO_ACCESS_TOKEN: str = os.getenv("VIMEO_ACCESS_TOKEN", "")
     PINTEREST_ACCESS_TOKEN: str = os.getenv("PINTEREST_ACCESS_TOKEN", "")
@@ -109,30 +97,6 @@ class Settings:
             ],
             "time_filter": "day",
             "limit_per_subreddit": 5,
-        },
-        "instagram": {
-            "access_token": os.getenv("INSTAGRAM_ACCESS_TOKEN", ""),
-            "basic_display_token": os.getenv("INSTAGRAM_BASIC_DISPLAY_TOKEN", ""),
-            "app_id": os.getenv("INSTAGRAM_APP_ID", ""),
-            "app_secret": os.getenv("INSTAGRAM_APP_SECRET", ""),
-            "user_id": os.getenv("INSTAGRAM_USER_ID", ""),
-            "hashtags": [x.strip().lstrip("#") for x in os.getenv("INSTAGRAM_HASHTAGS", "viral,trending,reels").split(",") if x.strip()],
-            "graph_api_version": os.getenv("META_GRAPH_API_VERSION", "v27.0"),
-        },
-        "facebook": {
-            "access_token": os.getenv("FACEBOOK_ACCESS_TOKEN", ""),
-            "app_id": os.getenv("FACEBOOK_APP_ID", ""),
-            "app_secret": os.getenv("FACEBOOK_APP_SECRET", ""),
-            "page_id": os.getenv("FACEBOOK_PAGE_ID", ""),
-            "page_ids": [x.strip() for x in os.getenv("FACEBOOK_PUBLIC_PAGE_IDS", os.getenv("FACEBOOK_PAGE_IDS", "")).split(",") if x.strip()],
-            "public_page_ids": [x.strip() for x in os.getenv("FACEBOOK_PUBLIC_PAGE_IDS", "").split(",") if x.strip()],
-            "own_page_ids": [x.strip() for x in os.getenv("FACEBOOK_OWN_PAGE_IDS", os.getenv("FACEBOOK_PAGE_ID", "")).split(",") if x.strip()],
-            "graph_api_version": os.getenv("META_GRAPH_API_VERSION", "v27.0"),
-            "watched_pages": [
-                "TED", "NationalGeographic", "NASA", "Discovery",
-                "TechCrunch", "TheVerge", "Engadget", "Wired",
-                "CNN", "BBCNews", "Reuters", "NYTimes"
-            ],
         },
         "x": {"api_token": os.getenv("X_BEARER_TOKEN", ""), "max_results": 30},
         "vimeo": {"api_token": os.getenv("VIMEO_ACCESS_TOKEN", ""), "max_results": 30},

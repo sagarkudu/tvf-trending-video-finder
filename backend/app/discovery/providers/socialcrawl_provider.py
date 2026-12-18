@@ -49,7 +49,7 @@ def _infer_category(post, computed=None):
     raw = str(_first(computed, "content_category", "category") or "").strip().lower().replace(" ", "_")
     aliases = {
         "artificial_intelligence": "technology", "ai": "technology", "tech": "technology",
-        "film_tv": "entertainment", "movies": "entertainment", "celebrity": "entertainment",
+        "film_tv": "entertainment", "movies": "movies", "movie": "movies", "celebrity": "entertainment",
         "health_fitness": "health_and_fitness", "fitness": "health_and_fitness",
         "sports": "sports", "gaming": "gaming", "education": "education",
         "finance": "finance", "business": "business", "music": "music",
@@ -68,7 +68,8 @@ def _infer_category(post, computed=None):
         ("gaming", ("gaming", "gameplay", "gta", "minecraft", "pubg", "valorant")),
         ("sports", ("cricket", "football", "soccer", "nba", "match", "goal", "ipl")),
         ("music", ("song", "music", "singer", "concert", "cover", "album")),
-        ("entertainment", ("movie", "film", "trailer", "actor", "actress", "celebrity", "series", "netflix")),
+        ("movies", ("movie", "film", "trailer", "cinema", "box office", "actor", "actress")),
+        ("entertainment", ("celebrity", "series", "netflix", "tv show", "entertainment")),
         ("comedy", ("funny", "comedy", "meme", "prank", "joke", "laugh")),
         ("education", ("tutorial", "learn", "lesson", "explained", "course", "how to")),
         ("finance", ("stock", "trading", "invest", "finance", "crypto", "market")),

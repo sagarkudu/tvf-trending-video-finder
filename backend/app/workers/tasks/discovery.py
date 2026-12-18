@@ -104,6 +104,7 @@ def run_discovery_pipeline(self, category: str = None, limit: int = 50):
                     new_videos.append(video)
                 else:
                     video = existing
+                    video.updated_at = datetime.utcnow()
                     # Refresh only source-provided values; never invent missing metrics.
                     if video_info.view_count is not None:
                         video.verified_view_count = video_info.view_count
@@ -218,3 +219,38 @@ def search_by_keywords(self, keywords: list, limit: int = 20):
         }
 
     return asyncio.run(run_search())
+
+@celery_app.task(name="app.workers.tasks.discovery.expire_stale_videos")
+def expire_stale_videos(max_age_days: int = None):
+    """Prune the historical video archive only after its retention window."""
+    from datetime import timedelta
+    from app.db.base import get_db
+    from app.models.video_models import Video
+    import os
+    age = max_age_days if max_age_days is not None else int(os.getenv("TRENDING_MAX_AGE_DAYS", "365"))
+    age = max(1, min(age, 365))
+    db_generator = get_db()
+    db = next(db_generator)
+    try:
+        cutoff = datetime.utcnow() - timedelta(days=age)
+        # created_at is the first-seen timestamp. updated_at changes whenever a
+        # provider rediscovers a video and must not extend archive retention.
+        deleted = db.query(Video).filter(Video.created_at < cutoff).delete(synchronize_session=False)
+        db.commit()
+        try:
+            import asyncio
+            from app.services.cache import get_cache_service
+            cache = get_cache_service()
+            async def clear_feed_cache():
+                await cache.clear_pattern("trending")
+                await cache.clear_pattern("category")
+            asyncio.run(clear_feed_cache())
+        except Exception as cache_error:
+            logger.warning("Could not invalidate feed cache after expiry: %s", cache_error)
+        logger.info("Pruned %s archived videos first discovered more than %s days ago", deleted, age)
+        return {"deleted": deleted, "retention_days": age, "cutoff": cutoff.isoformat()}
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()

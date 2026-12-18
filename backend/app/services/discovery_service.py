@@ -17,7 +17,46 @@ from app.models.video_models import Video, VideoSource
 from app.discovery.base.provider import track_provider_health, ProviderResult
 from app.services.scoring import calculate_video_score
 
+
 logger = logging.getLogger(__name__)
+
+
+def _source_metric(metadata: dict, *names: str):
+    """Read a metric from normalized fields or nested provider statistics."""
+    if not isinstance(metadata, dict):
+        return None
+    candidates = [metadata]
+    for key in ("statistics", "youtube_api_statistics", "metrics"):
+        nested = metadata.get(key)
+        if isinstance(nested, dict):
+            candidates.append(nested)
+    records = metadata.get("source_records")
+    for source in records if isinstance(records, list) else []:
+        nested_meta = source.get("source_metadata") if isinstance(source, dict) else None
+        if isinstance(nested_meta, dict):
+            candidates.append(nested_meta)
+            for key in ("statistics", "youtube_api_statistics", "metrics"):
+                nested = nested_meta.get(key)
+                if isinstance(nested, dict):
+                    candidates.append(nested)
+    for candidate in candidates:
+        for name in names:
+            value = candidate.get(name)
+            if value is not None and value != "":
+                try:
+                    return int(value)
+                except (TypeError, ValueError):
+                    continue
+    return None
+
+
+def _video_metrics(video, metadata: dict):
+    """Prefer normalized model/provider values, then provider statistics."""
+    return {
+        "views": video.view_count if video.view_count is not None else _source_metric(metadata, "view_count", "viewCount"),
+        "likes": video.like_count if video.like_count is not None else _source_metric(metadata, "like_count", "likeCount"),
+        "comments": video.comment_count if video.comment_count is not None else _source_metric(metadata, "comment_count", "commentCount"),
+    }
 
 FEED_MIN_PER_TYPE = 5
 FEED_MAX_PER_TYPE = 10
@@ -125,10 +164,62 @@ def _content_bucket(item) -> str:
         return "reels"
     return "videos"
 
+def _video_identity_key(raw_url: str, platform: str | None = None) -> str:
+    """Canonical identity for cross-provider deduplication of the same video."""
+    raw = str(raw_url or "").strip()
+    if not raw:
+        return ""
+    parsed = urlparse(raw)
+    host = (parsed.hostname or "").lower().removeprefix("www.")
+    path = parsed.path.rstrip("/")
+    query = parse_qs(parsed.query)
+    platform = str(platform or "").lower()
+
+    # YouTube may appear as watch, Shorts, embed, youtu.be, or with tracking args.
+    if host in {"youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}:
+        video_id = (query.get("v") or [None])[0]
+        if not video_id and host == "youtu.be":
+            video_id = path.strip("/").split("/")[0]
+        if not video_id:
+            parts = [part for part in path.split("/") if part]
+            if len(parts) >= 2 and parts[0] in {"shorts", "live", "embed", "v"}:
+                video_id = parts[1]
+        if video_id:
+            return f"youtube:{video_id.lower()}"
+
+    # Instagram shortcodes and TikTok/Vimeo IDs are stable across tracking params.
+    if host in {"instagram.com", "m.instagram.com", "instagr.am"}:
+        match = re.search(r"/(?:reel|reels|p|tv)/([^/]+)", path, re.I)
+        if match:
+            return f"instagram:{match.group(1).lower()}"
+    if host.endswith("tiktok.com"):
+        match = re.search(r"/video/(\d+)", path)
+        if match:
+            return f"tiktok:{match.group(1)}"
+    if host.endswith("vimeo.com"):
+        match = re.search(r"/(\d+)$", path)
+        if match:
+            return f"vimeo:{match.group(1)}"
+
+    # Generic URL: ignore common tracking parameters but retain meaningful query.
+    ignored = {"utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "feature", "si"}
+    clean_query = sorted((key, value) for key, values in query.items() if key.lower() not in ignored for value in values)
+    query_string = "&".join(f"{key}={value}" for key, value in clean_query)
+    return f"{host}{path.lower()}" + (f"?{query_string}" if query_string else "")
+
+
 def _balance_video_payloads(videos: list[dict], limit: int):
     """Apply the same 5–10 per-type/platform policy to persisted and live feeds."""
     buckets = {}
+    unique_videos = []
+    seen_identities = set()
     for video in videos:
+        identity = _video_identity_key(video.get("original_url"), video.get("source_platform"))
+        if not identity or identity in seen_identities:
+            continue
+        seen_identities.add(identity)
+        unique_videos.append(video)
+    for video in unique_videos:
         platform = str(video.get("source_platform") or "unknown").lower()
         candidate = SimpleNamespace(
             url=video.get("original_url"),
@@ -295,9 +386,10 @@ def _naive_utc(value):
 
 def video_to_api(video, db_id=None):
     metadata = video.source_metadata or {}
-    views = video.view_count
-    likes = video.like_count
-    comments = video.comment_count
+    metrics = _video_metrics(video, metadata)
+    views = metrics["views"]
+    likes = metrics["likes"]
+    comments = metrics["comments"]
     # A transparent heuristic score; no synthetic engagement data is created.
     score_record = Video(title=video.title, original_url=video.url,
         verified_view_count=views, verified_like_count=likes,
@@ -333,6 +425,8 @@ def persist_video(db: Session, item):
     url = item.url.strip()
     if not url:
         return None
+    metadata = item.source_metadata or {}
+    metrics = _video_metrics(item, metadata)
     row = db.query(Video).filter(Video.original_url == url).one_or_none()
     values = {
         "title": (_clean_indexed_text(item.title) or "Untitled video")[:500],
@@ -343,9 +437,9 @@ def persist_video(db: Session, item):
         "category": item.category,
         "tags": item.tags or [],
         "published_at": _naive_utc(item.published_at),
-        "verified_view_count": item.view_count,
-        "verified_like_count": item.like_count,
-        "verified_comment_count": item.comment_count,
+        "verified_view_count": metrics["views"],
+        "verified_like_count": metrics["likes"],
+        "verified_comment_count": metrics["comments"],
         "status": "partially_verified",
         "verification_confidence": 0.75 if item.source_metadata else 0.0,
     }
@@ -362,7 +456,6 @@ def persist_video(db: Session, item):
         # is old and even if the provider returned no changed descriptive fields.
         row.updated_at = datetime.utcnow()
     db.flush()
-    metadata = item.source_metadata or {}
     source_records = metadata.get("source_records") or [{
         "provider_name": metadata.get("provider") or item.platform or "unknown",
         "source_metadata": metadata,
@@ -403,14 +496,17 @@ def _database_video_to_api(row):
             metadata.setdefault(key, value)
     metadata["source_records"] = source_records
     metadata["source_providers"] = list(dict.fromkeys(x["provider_name"] for x in source_records))
+    views = row.verified_view_count if row.verified_view_count is not None else _source_metric(metadata, "view_count", "viewCount")
+    likes = row.verified_like_count if row.verified_like_count is not None else _source_metric(metadata, "like_count", "likeCount")
+    comments = row.verified_comment_count if row.verified_comment_count is not None else _source_metric(metadata, "comment_count", "commentCount")
     if row.published_at is None and str(metadata.get("search_freshness") or "").lower() in {"pw", "pm"}:
         metadata["upload_date_status"] = "unavailable_from_socialcrawl_search_surface"
     score_record = Video(
         title=row.title,
         original_url=row.original_url,
-        verified_view_count=row.verified_view_count,
-        verified_like_count=row.verified_like_count,
-        verified_comment_count=row.verified_comment_count,
+        verified_view_count=views,
+        verified_like_count=likes,
+        verified_comment_count=comments,
         published_at=row.published_at,
         status=row.status,
         verification_confidence=row.verification_confidence,
@@ -429,9 +525,9 @@ def _database_video_to_api(row):
         "category": row.category,
         "tags": row.tags or [],
         "published_at": row.published_at.isoformat() if row.published_at else None,
-        "verified_view_count": row.verified_view_count,
-        "verified_like_count": row.verified_like_count,
-        "verified_comment_count": row.verified_comment_count,
+        "verified_view_count": views,
+        "verified_like_count": likes,
+        "verified_comment_count": comments,
         "viral_score": score,
         "ranking_position": None,
         "trending_rank": None,
@@ -439,7 +535,7 @@ def _database_video_to_api(row):
         "status": row.status,
         "source_metadata": metadata,
         "viral_score_basis": "heuristic trend signal, not proof of virality",
-        **_virality_assessment(row.verified_view_count, row.verified_like_count, row.verified_comment_count),
+        **_virality_assessment(views, likes, comments),
     }
 
 
@@ -683,7 +779,7 @@ async def discover_live(
         for item in provider_videos:
             if not item.url:
                 continue
-            key = item.url.rstrip("/")
+            key = _video_identity_key(item.url, item.platform)
             grouped.setdefault(key, []).append(item)
             provider_urls[provider_name].append(key)
 

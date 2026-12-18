@@ -16,6 +16,7 @@ class Category(str, Enum):
     TECHNOLOGY = "technology"
     ARTIFICIAL_INTELLIGENCE = "artificial_intelligence"
     ENTERTAINMENT = "entertainment"
+    MOVIES = "movies"
     GAMING = "gaming"
     SPORTS = "sports"
     EDUCATION = "education"

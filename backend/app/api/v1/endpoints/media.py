@@ -52,7 +52,7 @@ async def proxy_social_thumbnail(url: str = Query(..., min_length=12, max_length
                     "GET",
                     current_url,
                     headers={
-                        "User-Agent": "Mozilla/5.0 (compatible; ViralScopeThumbnail/1.0)",
+                        "User-Agent": "Mozilla/5.0 (compatible; TVFThumbnail/1.0)",
                         "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
                         "Referer": referer,
                     },

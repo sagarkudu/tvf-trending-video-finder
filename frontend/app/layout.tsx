@@ -19,6 +19,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <Link href="/search" className="search-link"><Search size={17}/><span>Search videos</span></Link>
     </div></header>
     <main className="main-content">{children}</main>
-    <footer className="site-footer">ViralScope <span>Discover the momentum behind what matters.</span></footer>
+    <footer className="site-footer">TVF <span>Discover the momentum behind what matters.</span></footer>
   </div></body></html>
 }

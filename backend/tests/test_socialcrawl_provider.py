@@ -118,7 +118,7 @@ async def test_socialcrawl_parses_documented_nested_post_media_and_root_paginati
     fb_video = by_url["https://www.facebook.com/creator/videos/12345/"]
     assert fb_video.thumbnail_url == "https://cdn.example/fb.jpg"
     assert (fb_video.view_count, fb_video.like_count, fb_video.comment_count) == (4500, 450, 45)
-    assert fb_video.category == "entertainment"
+    assert fb_video.category == "movies"
     assert any(video.url.endswith("/reel/67890/") for video in result.videos)
     assert any(params.get("cursor") == "fb-cursor-2" for url, params, _ in calls if url.endswith("/facebook/search/videos"))
     assert any(params.get("include") == "details" for url, params, _ in calls if url.endswith("/facebook/search/videos"))
